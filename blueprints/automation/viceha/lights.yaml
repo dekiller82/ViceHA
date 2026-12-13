@@ -785,11 +785,25 @@ actions:
                       {% else %}{% set v = [(a[2][0] + (to[0] - a[2][0]) * f) | round(0) | int,
                                             (a[2][1] + (to[1] - a[2][1]) * f) | round(0) | int,
                                             (a[2][2] + (to[2] - a[2][2]) * f) | round(0) | int] %}{% endif %}
-                      {{ {'kind': a[1], 'value': v,
+                      {# The same white as a colour, for fading in from a colour without a jump. #}
+                      {% set rgb = v %}
+                      {% if a[1] == 'k' %}
+                        {% set w = [[2200, [255, 147, 44]], [2700, [255, 167, 87]], [3500, [255, 196, 137]],
+                                    [4000, [255, 209, 163]], [5000, [255, 228, 206]], [6500, [255, 249, 253]]] %}
+                        {% set ws = namespace(lo=w[0], hi=w[0]) %}
+                        {% for i in range(w | count) %}{% if w[i][0] <= v %}{% set ws.lo = w[i] %}{% set ws.hi = w[[i + 1, w | count - 1] | min] %}{% endif %}{% endfor %}
+                        {% set h = ((v - ws.lo[0]) / (ws.hi[0] - ws.lo[0])) if ws.hi[0] > ws.lo[0] else 0 %}
+                        {% set rgb = [(ws.lo[1][0] + (ws.hi[1][0] - ws.lo[1][0]) * h) | round(0) | int,
+                                      (ws.lo[1][1] + (ws.hi[1][1] - ws.lo[1][1]) * h) | round(0) | int,
+                                      (ws.lo[1][2] + (ws.hi[1][2] - ws.lo[1][2]) * h) | round(0) | int] %}
+                      {% endif %}
+                      {{ {'kind': a[1], 'value': v, 'rgb': rgb,
                           'brightness': [1, (tod_brightness * share) | round(0) | int] | max} }}
+                # Right after the green flash the lights are in colour, and many can't fade from colour to
+                # white. So the first step fades to the same white made of colour, and real white follows.
                 - if:
                     - condition: template
-                      value_template: "{{ sky.kind == 'k' }}"
+                      value_template: "{{ sky.kind == 'k' and not (repeat.first and lost_police) }}"
                   then:
                     - action: light.turn_on
                       target:
@@ -803,7 +817,7 @@ actions:
                       target:
                         entity_id: "{{ lights }}"
                       data:
-                        rgb_color: "{{ sky.value }}"
+                        rgb_color: "{{ sky.rgb }}"
                         brightness_pct: "{{ sky.brightness }}"
                         transition: 10
                 - delay:
