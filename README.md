@@ -86,6 +86,8 @@ Press **F8** in game (change the key in Setup or `debug_key` in `ViceHA.ini`).
 **ViceHA - Light effects** (`lights.yaml`) does every light effect in one automation. Tick the ones you want and set
 their colours:
 
+[![Add to Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdekiller82%2FViceHA%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fviceha%2Flights.yaml)
+
 | Effect | Does |
 |---|---|
 | **Wasted** | Dark red when you die |
@@ -101,7 +103,7 @@ once; when no effect applies any more (or the game closes), they go back to exac
 work). The game sensors are filled in already.
 
 To add it:
-1. Click **Add the blueprint** on Setup's Overview page (or **Add to Home Assistant** on the Effects page). Or go to
+1. Click the **Add to Home Assistant** button above, or **Add the blueprint** on Setup's Overview page. Or go to
    Settings > Automations & scenes > Blueprints > **Import blueprint** and paste the blueprint's GitHub link, or copy
    the files into `config/blueprints/automation/viceha/`.
 2. Click it and **Create automation**.
@@ -114,6 +116,8 @@ blueprint**. Your automations keep their settings.
 
 **Your own actions on game events** (`game_events.yaml`) runs anything you pick when the game starts or closes, you're
 wanted or lose the police, you're wasted or respawn, or get in or out of a vehicle.
+
+[![Add to Home Assistant](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdekiller82%2FViceHA%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fviceha%2Fgame_events.yaml)
 
 ### Single effects (from 0.3)
 
