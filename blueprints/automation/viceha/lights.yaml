@@ -300,11 +300,26 @@ blueprint:
         tod_on:
           name: Follow the in-game sun the rest of the time
           description: >-
-            Sunrise, bright day, sunset, dim blue night, changing every in-game
-            hour while no other effect shows.
+            Sunrise, bright day, sunset, dim blue night, fading slowly along
+            with the in-game clock while no other effect shows. Daytime uses
+            the lights' own white (warm in the morning and evening); dawn,
+            sunset and night use colour. Lights that can only do white show the
+            nearest white, color lights without white LEDs mix it.
           default: false
           selector:
             boolean: {}
+        tod_day_kelvin:
+          name: Daylight white
+          description: >-
+            The white at midday, in Kelvin: lower is warmer, higher is colder.
+            Lights that can't go this cold or warm use their nearest white.
+          default: 5000
+          selector:
+            number:
+              min: 2700
+              max: 6500
+              step: 100
+              unit_of_measurement: K
         tod_brightness:
           name: Brightness at midday
           default: 80
@@ -377,6 +392,13 @@ blueprint:
             entity:
               filter:
                 - domain: sensor
+        time_sensor:
+          name: Game time
+          default: sensor.viceha_game_time
+          selector:
+            entity:
+              filter:
+                - domain: sensor
 
 mode: restart
 max_exceeded: silent
@@ -410,6 +432,7 @@ variables:
   speed_sensor: !input speed_sensor
   weather_sensor: !input weather_sensor
   hour_sensor: !input hour_sensor
+  time_sensor: !input time_sensor
   police_on: !input police_on
   min_stars: !input min_stars
   color_a: !input color_a
@@ -450,6 +473,7 @@ variables:
   tint_brightness: !input tint_brightness
   tod_on: !input tod_on
   tod_brightness: !input tod_brightness
+  tod_day_kelvin: !input tod_day_kelvin
 
   running: "{{ states(wanted_sensor) not in ['unavailable', 'unknown'] }}"
   stars: "{{ states(wanted_sensor) | int(0) }}"
@@ -481,17 +505,17 @@ variables:
        and effect != 'wasted' }}
   group_a: "{{ lights[::2] if lights | count > 1 else lights }}"
   group_b: "{{ lights[1::2] if lights | count > 1 else [] }}"
-  # Colour and share of the midday brightness for each hour, 0 to 23.
-  palette: >-
+  # The in-game sky through the day: [hour, 'k' for white in Kelvin or 'rgb' for a colour, the value, share of the
+  # midday brightness]. Between two points of the same kind it fades; where white and colour meet, it switches at the
+  # later point, which is chosen where both look alike (orange glow and the warmest white).
+  sky_keys: >-
+    {% set day = tod_day_kelvin | int(5000) %}
     {{ [
-      [[40, 60, 160], 0.15], [[40, 60, 160], 0.15], [[40, 60, 160], 0.15],
-      [[40, 60, 160], 0.15], [[50, 60, 160], 0.15], [[100, 70, 150], 0.25],
-      [[255, 120, 60], 0.45], [[255, 170, 100], 0.7], [[255, 220, 180], 0.9],
-      [[255, 230, 200], 1.0], [[255, 235, 210], 1.0], [[255, 240, 220], 1.0],
-      [[255, 240, 220], 1.0], [[255, 240, 220], 1.0], [[255, 235, 210], 1.0],
-      [[255, 230, 200], 1.0], [[255, 215, 170], 0.95], [[255, 190, 120], 0.85],
-      [[255, 140, 70], 0.7], [[240, 90, 90], 0.5], [[150, 80, 170], 0.35],
-      [[70, 70, 170], 0.22], [[50, 65, 165], 0.18], [[40, 60, 160], 0.15]
+      [0, 'rgb', [40, 60, 160], 0.15], [4.5, 'rgb', [50, 60, 160], 0.15], [5.5, 'rgb', [110, 70, 150], 0.25],
+      [6.5, 'rgb', [255, 120, 50], 0.45], [7.25, 'k', 2200, 0.6], [8.5, 'k', ((2200 + day) / 2) | int, 0.85],
+      [10, 'k', day, 1.0], [15.5, 'k', day, 1.0], [17, 'k', ((2200 + day) / 2) | int, 0.85], [18, 'k', 2200, 0.7],
+      [18.5, 'rgb', [255, 130, 50], 0.65], [19.25, 'rgb', [240, 90, 90], 0.5], [20.25, 'rgb', [150, 80, 170], 0.35],
+      [21.5, 'rgb', [60, 65, 165], 0.2], [24, 'rgb', [40, 60, 160], 0.15]
     ] }}
 
 actions:
@@ -732,15 +756,55 @@ actions:
                   brightness_pct: "{{ tint_brightness }}"
                   transition: 5
 
-      - alias: "Time of day"
+      - alias: "Time of day: follow the in-game clock, fading every 10 seconds"
         conditions:
           - condition: template
             value_template: "{{ effect == 'time_of_day' }}"
         sequence:
-          - action: light.turn_on
-            target:
-              entity_id: "{{ lights }}"
-            data:
-              rgb_color: "{{ palette[hour][0] }}"
-              brightness_pct: "{{ [1, (tod_brightness * palette[hour][1]) | round(0) | int] | max }}"
-              transition: 10
+          - repeat:
+              while:
+                - condition: template
+                  value_template: "{{ states(hour_sensor) | int(-1) >= 0 }}"
+              sequence:
+                - variables:
+                    now_h: >-
+                      {% set p = states(time_sensor).split(':') %}
+                      {% if p | count == 2 and 0 <= p[0] | int(-1) <= 23 %}{{ p[0] | int + (p[1] | int(0)) / 60 }}
+                      {% else %}{{ states(hour_sensor) | int(0) }}{% endif %}
+                    sky: >-
+                      {% set ns = namespace(a=sky_keys[0], b=sky_keys[1]) %}
+                      {% for i in range(sky_keys | count - 1) %}
+                        {% if sky_keys[i][0] <= now_h %}{% set ns.a = sky_keys[i] %}{% set ns.b = sky_keys[i + 1] %}{% endif %}
+                      {% endfor %}
+                      {% set a, b = ns.a, ns.b %}
+                      {% set f = [[(now_h - a[0]) / (b[0] - a[0]), 0] | max, 1] | min %}
+                      {% set share = a[3] + (b[3] - a[3]) * f %}
+                      {# White and colour don't mix: keep this point's value until the next one. #}
+                      {% set to = b[2] if a[1] == b[1] else a[2] %}
+                      {% if a[1] == 'k' %}{% set v = (a[2] + (to - a[2]) * f) | round(0) | int %}
+                      {% else %}{% set v = [(a[2][0] + (to[0] - a[2][0]) * f) | round(0) | int,
+                                            (a[2][1] + (to[1] - a[2][1]) * f) | round(0) | int,
+                                            (a[2][2] + (to[2] - a[2][2]) * f) | round(0) | int] %}{% endif %}
+                      {{ {'kind': a[1], 'value': v,
+                          'brightness': [1, (tod_brightness * share) | round(0) | int] | max} }}
+                - if:
+                    - condition: template
+                      value_template: "{{ sky.kind == 'k' }}"
+                  then:
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        color_temp_kelvin: "{{ sky.value }}"
+                        brightness_pct: "{{ sky.brightness }}"
+                        transition: 10
+                  else:
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        rgb_color: "{{ sky.value }}"
+                        brightness_pct: "{{ sky.brightness }}"
+                        transition: 10
+                - delay:
+                    seconds: 10

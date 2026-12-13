@@ -94,7 +94,7 @@ their colours:
 | **Underwater** | A slow blue-green wave while you're in the water |
 | **Driving** | While you drive: calm blue when slow, hot red and bright at top speed |
 | **Weather** | Lightning flashes in a thunderstorm, a tint for rain and fog |
-| **Time of day** | Sunrise, bright day, sunset, dim blue night, every in-game hour, when nothing else shows |
+| **Time of day** | Sunrise, white daylight (you pick how cold), sunset, dim blue night, fading with the in-game clock, when nothing else shows |
 
 When several apply, the one highest in this list shows. Before the first effect starts, your lights are remembered
 once; when no effect applies any more (or the game closes), they go back to exactly that, light by light (light groups
