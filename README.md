@@ -1,5 +1,4 @@
 # ViceHA
-Fluxer Verification Hansanders
 
 **GTA VI's game state in Home Assistant.** A ViceHook plugin that sends your wanted level, health, vehicle, the game's
 clock and weather to Home Assistant over MQTT. A **GTA VI** device shows up on its own, and you decide in Home
