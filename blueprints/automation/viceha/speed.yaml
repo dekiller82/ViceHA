@@ -1,0 +1,175 @@
+blueprint:
+  name: ViceHA - Lights follow your speed
+  description: >-
+    While you drive in GTA VI (ViceHA plugin), your lights go from a calm color
+    to a hot one, and brighter, the faster you go. When you get out, they go
+    back as they were.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/speed.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:speedometer
+      input:
+        vehicle_sensor:
+          name: In vehicle sensor
+          description: The "In vehicle" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+        speed_sensor:
+          name: Speed sensor
+          description: The "Speed" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: sensor
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: Color lights. A light group works too.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    look:
+      name: Look
+      icon: mdi:palette
+      collapsed: true
+      input:
+        slow_color:
+          name: Color when standing still
+          default: [0, 90, 255]
+          selector:
+            color_rgb: {}
+        fast_color:
+          name: Color at top speed
+          default: [255, 30, 0]
+          selector:
+            color_rgb: {}
+        top_speed:
+          name: Top speed
+          default: 200
+          selector:
+            number:
+              min: 30
+              max: 400
+              step: 10
+              unit_of_measurement: km/h
+        slow_brightness:
+          name: Brightness when standing still
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        fast_brightness:
+          name: Brightness at top speed
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        interval:
+          name: Update every
+          description: Shorter is smoother, but can flood some Zigbee or Wi-Fi lights.
+          default: 1
+          selector:
+            number:
+              min: 0.5
+              max: 5
+              step: 0.5
+              unit_of_measurement: s
+        restore:
+          name: Put the lights back when you get out
+          default: true
+          selector:
+            boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  vehicle_sensor: !input vehicle_sensor
+  speed_sensor: !input speed_sensor
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
+  slow_color: !input slow_color
+  fast_color: !input fast_color
+  top_speed: !input top_speed
+  slow_brightness: !input slow_brightness
+  fast_brightness: !input fast_brightness
+  interval: !input interval
+  restore: !input restore
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input vehicle_sensor
+    from: "off"
+    to: "on"
+    id: "in"
+  - trigger: state
+    entity_id: !input vehicle_sensor
+    from: "on"
+    id: "out"
+
+actions:
+  - if:
+      - condition: trigger
+        id: "in"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ restore }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - alias: "Follow the speed until you get out (getting out restarts this)"
+        repeat:
+          while:
+            - condition: state
+              entity_id: !input vehicle_sensor
+              state: "on"
+          sequence:
+            - variables:
+                t: "{{ [[states(speed_sensor) | float(0) / top_speed, 0] | max, 1] | min }}"
+            - action: light.turn_on
+              target:
+                entity_id: "{{ lights }}"
+              data:
+                rgb_color: >-
+                  {{ [ (slow_color[0] + (fast_color[0] - slow_color[0]) * t) | round(0) | int,
+                       (slow_color[1] + (fast_color[1] - slow_color[1]) * t) | round(0) | int,
+                       (slow_color[2] + (fast_color[2] - slow_color[2]) * t) | round(0) | int ] }}
+                brightness_pct: "{{ (slow_brightness + (fast_brightness - slow_brightness) * t) | round(0) | int }}"
+                transition: "{{ interval }}"
+            - delay:
+                milliseconds: "{{ (interval * 1000) | int }}"
+    else:
+      - if:
+          - condition: template
+            value_template: "{{ restore }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "scene.{{ scene_name }}"
+            data:
+              transition: 2
+            continue_on_error: true

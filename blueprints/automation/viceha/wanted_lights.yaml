@@ -28,7 +28,9 @@ blueprint:
       input:
         lights:
           name: Lights
-          description: Color lights to flash. Two or more look best.
+          description: >-
+            Color lights to flash. Two or more look best. A light group works
+            too: its lights are split and put back one by one.
           selector:
             entity:
               multiple: true
@@ -116,7 +118,11 @@ max_exceeded: silent
 
 variables:
   wanted_sensor: !input wanted_sensor
-  lights: !input lights
+  # Light groups are opened up into their lights, so each light gets its own colour back.
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
   color_a: !input color_a
   color_b: !input color_b
   brightness: !input brightness
@@ -135,6 +141,12 @@ variables:
     {% set s = interval / (1 + 0.25 * (stars - 1)) if speed_up and stars > 1 else interval %}
     {{ ([s, 0.3] | max * 1000) | int }}
   scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+  # Still showing the "police lost you" flash from the last chase: the lights aren't back to normal yet,
+  # so the snapshot from before that chase is kept.
+  escaping: >-
+    {{ previous < min_stars and trigger.from_state is not none and
+       ((this.attributes.current | default(0) | int(0)) > 0 or
+        (now() - trigger.from_state.last_changed).total_seconds() < 2.5) }}
 
 triggers:
   - trigger: state
@@ -149,7 +161,8 @@ actions:
       - alias: "Just became wanted: remember the lights"
         if:
           - condition: template
-            value_template: "{{ restore and previous < min_stars }}"
+            value_template: >-
+              {{ restore and previous < min_stars and not escaping }}
         then:
           - action: scene.create
             data:

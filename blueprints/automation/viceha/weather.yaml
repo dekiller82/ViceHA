@@ -1,0 +1,233 @@
+blueprint:
+  name: ViceHA - Weather mood
+  description: >-
+    Brings GTA VI's weather (ViceHA plugin) into your room: lightning flashes
+    during a thunderstorm, and a tint for rain and fog. When the sky clears,
+    the lights go back as they were.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/weather.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:weather-lightning-rainy
+      input:
+        weather_sensor:
+          name: Weather type sensor
+          description: The "Weather type" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: sensor
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: Color lights. A light group works too.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    storm:
+      name: Thunderstorm
+      icon: mdi:flash
+      collapsed: true
+      input:
+        lightning:
+          name: Lightning during thunderstorms
+          default: true
+          selector:
+            boolean: {}
+        storm_color:
+          name: Storm color (between flashes)
+          default: [60, 80, 160]
+          selector:
+            color_rgb: {}
+        storm_brightness:
+          name: Storm brightness
+          default: 25
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        min_gap:
+          name: Shortest time between flashes
+          default: 4
+          selector:
+            number:
+              min: 2
+              max: 60
+              unit_of_measurement: s
+        max_gap:
+          name: Longest time between flashes
+          default: 15
+          selector:
+            number:
+              min: 3
+              max: 120
+              unit_of_measurement: s
+    rain_fog:
+      name: Rain and fog
+      icon: mdi:weather-fog
+      collapsed: true
+      input:
+        rain_tint:
+          name: Tint the lights while it rains
+          default: true
+          selector:
+            boolean: {}
+        rain_color:
+          name: Rain color
+          default: [80, 120, 200]
+          selector:
+            color_rgb: {}
+        fog_tint:
+          name: Tint the lights in fog
+          default: true
+          selector:
+            boolean: {}
+        fog_color:
+          name: Fog color
+          default: [170, 180, 190]
+          selector:
+            color_rgb: {}
+        tint_brightness:
+          name: Rain and fog brightness
+          default: 40
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  weather_sensor: !input weather_sensor
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
+  lightning: !input lightning
+  storm_color: !input storm_color
+  storm_brightness: !input storm_brightness
+  min_gap: !input min_gap
+  max_gap: !input max_gap
+  rain_tint: !input rain_tint
+  rain_color: !input rain_color
+  fog_tint: !input fog_tint
+  fog_color: !input fog_color
+  tint_brightness: !input tint_brightness
+  # The weather kinds this automation shows; anything else is "normal lights".
+  shown: >-
+    {{ (['storm'] if lightning else []) + (['rain'] if rain_tint else []) + (['fog'] if fog_tint else []) }}
+  kind: "{{ states(weather_sensor) }}"
+  before: "{{ trigger.from_state.state if trigger.from_state is not none else 'unknown' }}"
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input weather_sensor
+    to: ~
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ kind in shown }}"
+    then:
+      - alias: "Weather just turned: remember the lights"
+        if:
+          - condition: template
+            value_template: "{{ before not in shown }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ kind == 'storm' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lights }}"
+                data:
+                  rgb_color: "{{ storm_color }}"
+                  brightness_pct: "{{ storm_brightness }}"
+                  transition: 3
+              - alias: "Lightning until the weather changes (a change restarts this)"
+                repeat:
+                  while:
+                    - condition: template
+                      value_template: "{{ states(weather_sensor) == 'storm' }}"
+                  sequence:
+                    - delay:
+                        seconds: "{{ range(min_gap | int, [max_gap | int, min_gap | int + 1] | max) | random }}"
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        rgb_color: [255, 255, 255]
+                        brightness_pct: 100
+                        transition: 0
+                    - delay:
+                        milliseconds: 120
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        rgb_color: "{{ storm_color }}"
+                        brightness_pct: "{{ storm_brightness }}"
+                        transition: 0
+                    - alias: "Sometimes a second flash"
+                      if:
+                        - condition: template
+                          value_template: "{{ range(3) | random == 0 }}"
+                      then:
+                        - delay:
+                            milliseconds: 250
+                        - action: light.turn_on
+                          target:
+                            entity_id: "{{ lights }}"
+                          data:
+                            rgb_color: [255, 255, 255]
+                            brightness_pct: 100
+                            transition: 0
+                        - delay:
+                            milliseconds: 100
+                        - action: light.turn_on
+                          target:
+                            entity_id: "{{ lights }}"
+                          data:
+                            rgb_color: "{{ storm_color }}"
+                            brightness_pct: "{{ storm_brightness }}"
+                            transition: 0.5
+        default:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              rgb_color: "{{ rain_color if kind == 'rain' else fog_color }}"
+              brightness_pct: "{{ tint_brightness }}"
+              transition: 5
+    else:
+      - alias: "The sky cleared or the game closed"
+        if:
+          - condition: template
+            value_template: "{{ before in shown }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "scene.{{ scene_name }}"
+            data:
+              transition: 5
+            continue_on_error: true

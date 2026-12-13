@@ -67,7 +67,7 @@ Press **F8** in game (change the key in Setup or `debug_key` in `ViceHA.ini`).
 
 ## Effects: the blueprints
 
-The `blueprints` folder has three ready-made effects. In each one, you pick the sensor and the lights in Home Assistant's
+The `blueprints` folder has eight ready-made effects. In each one, you pick the sensor and the lights in Home Assistant's
 UI.
 
 | Blueprint | Does |
@@ -75,6 +75,11 @@ UI.
 | **Police lights when wanted** | Red/blue flashing while wanted, faster with more stars. When you lose the police, a green flash, then the lights go back as they were |
 | **Pulse when health is low** | A slow red pulse below a health you choose |
 | **Wasted** | The lights fade to dark red when you die, and come back when you respawn |
+| **Room follows the in-game time of day** | Sunrise, bright day, orange and pink sunset, dim blue night, every in-game hour |
+| **Weather mood** | Lightning flashes in a thunderstorm, a tint for rain and fog |
+| **Lights follow your speed** | While you drive: calm blue when slow, hot red and bright at top speed |
+| **Underwater** | A slow blue-green wave while you're in the water |
+| **Your own actions on game events** | Runs anything you pick when the game starts or closes, you're wanted or lose the police, you're wasted or respawn, or get in or out of a vehicle |
 
 To add one:
 1. Click **Add to Home Assistant** on Setup's Effects page. Or go to Settings > Automations & scenes > Blueprints >
@@ -83,17 +88,18 @@ To add one:
 2. Click it and **Create automation**.
 3. Pick your **GTA VI** sensor and your lights, then save.
 
-Every effect remembers your lights first and puts them back afterwards. Give each effect its own lights, or at least
+Every light effect remembers your lights first and puts them back afterwards. Light groups work: they're opened up
+into their lights, so each light gets its own colour back. Give each effect its own lights, or at least
 don't pair Wanted and Wasted on the same lights: two effects that restore the same lights can put each other's colours
 back.
 
 ### More ideas
 
-Any automation can use these entities. Some ideas:
-- Pause the TV or music at 5 stars.
+Any automation can use these entities, or start from **Your own actions on game events**. Some ideas:
+- Pause the TV or music when you're wanted, and play it again when you lose them.
 - Turn on a fan above 200 km/h.
-- Match your room to the in-game sunset with **Game hour**.
-- Make a thunderstorm flicker with **Weather type** = storm.
+- Turn on a "gaming" scene when the game starts, and turn it off when it closes.
+- Send a phone notification when you're wasted.
 
 ## Settings (`ViceHA.ini`)
 

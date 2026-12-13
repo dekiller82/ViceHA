@@ -87,7 +87,11 @@ max_exceeded: silent
 variables:
   health_sensor: !input health_sensor
   threshold: !input threshold
-  lights: !input lights
+  # Light groups are opened up into their lights, so each light gets its own colour back.
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
   color: !input color
   bright: !input bright
   dim: !input dim

@@ -52,7 +52,11 @@ max_exceeded: silent
 
 variables:
   wasted_sensor: !input wasted_sensor
-  lights: !input lights
+  # Light groups are opened up into their lights, so each light gets its own colour back.
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
   scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
 
 triggers:

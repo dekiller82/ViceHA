@@ -623,10 +623,28 @@ impl App {
 
     fn page_effects(&mut self, ui: &mut egui::Ui) {
         heading(ui, "Effects", "A GTA VI device appears in Home Assistant once the game runs. Add an effect, pick your lights, done.");
+        ui.label(
+            RichText::new(
+                "Every light effect puts your lights back afterwards. Effects that can run at the same time \
+                 (police and wasted, say) are best given different lights.",
+            )
+            .small()
+            .color(DIM),
+        );
         let effects = [
             ("Police lights", "Red and blue while you're wanted, faster with more stars. A green flash when you lose them.", "wanted_lights.yaml"),
             ("Low health", "A slow red pulse when your health drops.", "low_health.yaml"),
             ("Wasted", "Dark red when you die, back to normal when you respawn.", "wasted.yaml"),
+            ("Time of day", "Your room follows the in-game sun: sunrise, bright day, sunset, dim blue night.", "time_of_day.yaml"),
+            ("Weather mood", "Lightning flashes in a thunderstorm, and a tint for rain and fog.", "weather.yaml"),
+            ("Speed", "While you drive, from calm blue to hot red the faster you go.", "speed.yaml"),
+            ("Underwater", "A slow blue-green wave while you're in the water.", "underwater.yaml"),
+            (
+                "Your own actions",
+                "Run anything on game started or closed, wanted, lost the police, wasted, respawn, in or out of a car. \
+                 Pause the music, turn on a fan, start a gaming scene...",
+                "game_events.yaml",
+            ),
         ];
         for (title, what, file) in effects {
             card(ui, |ui| {

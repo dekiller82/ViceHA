@@ -1,0 +1,191 @@
+blueprint:
+  name: ViceHA - Your own actions on game events
+  description: >-
+    Runs anything you choose when something happens in GTA VI (ViceHA plugin):
+    the game starts or closes, the police are after you or lose you, you're
+    wasted or respawn, you get in or out of a vehicle. For example: pause the
+    music when you're wanted, turn on a fan when you get in a car, or turn on
+    a gaming scene when the game starts. Leave an event empty to skip it.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/game_events.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    sensors:
+      name: Game
+      icon: mdi:gamepad-variant
+      input:
+        in_game_sensor:
+          name: In game sensor
+          description: The "In game" entity of your GTA VI device (ViceHA). Used for game started and closed.
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+        wanted_sensor:
+          name: Wanted sensor
+          description: The "Wanted" entity (on/off) of your GTA VI device.
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+        wasted_sensor:
+          name: Wasted sensor
+          description: The "Wasted" entity of your GTA VI device.
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+        vehicle_sensor:
+          name: In vehicle sensor
+          description: The "In vehicle" entity of your GTA VI device.
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+    game_actions:
+      name: Game started and closed
+      icon: mdi:power
+      collapsed: true
+      input:
+        on_start:
+          name: When the game starts
+          default: []
+          selector:
+            action: {}
+        on_close:
+          name: When the game closes
+          default: []
+          selector:
+            action: {}
+    police_actions:
+      name: Police
+      icon: mdi:police-badge
+      collapsed: true
+      input:
+        on_wanted:
+          name: When the police are after you
+          default: []
+          selector:
+            action: {}
+        on_lost:
+          name: When the police lose you
+          default: []
+          selector:
+            action: {}
+    wasted_actions:
+      name: Wasted
+      icon: mdi:skull
+      collapsed: true
+      input:
+        on_wasted:
+          name: When you're wasted
+          default: []
+          selector:
+            action: {}
+        on_respawn:
+          name: When you respawn
+          default: []
+          selector:
+            action: {}
+    vehicle_actions:
+      name: Vehicles
+      icon: mdi:car
+      collapsed: true
+      input:
+        on_enter:
+          name: When you get in a vehicle
+          default: []
+          selector:
+            action: {}
+        on_exit:
+          name: When you get out
+          default: []
+          selector:
+            action: {}
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input in_game_sensor
+    from: "unavailable"
+    not_to: ["unavailable", "unknown"]
+    id: start
+  - trigger: state
+    entity_id: !input in_game_sensor
+    not_from: ["unavailable", "unknown"]
+    to: "unavailable"
+    id: close
+  - trigger: state
+    entity_id: !input wanted_sensor
+    from: "off"
+    to: "on"
+    id: wanted
+  - trigger: state
+    entity_id: !input wanted_sensor
+    from: "on"
+    to: "off"
+    id: lost
+  - trigger: state
+    entity_id: !input wasted_sensor
+    from: "off"
+    to: "on"
+    id: wasted
+  - trigger: state
+    entity_id: !input wasted_sensor
+    from: "on"
+    to: "off"
+    id: respawn
+  - trigger: state
+    entity_id: !input vehicle_sensor
+    from: "off"
+    to: "on"
+    id: enter
+  - trigger: state
+    entity_id: !input vehicle_sensor
+    from: "on"
+    to: "off"
+    id: exit
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: start
+        sequence: !input on_start
+      - conditions:
+          - condition: trigger
+            id: close
+        sequence: !input on_close
+      - conditions:
+          - condition: trigger
+            id: wanted
+        sequence: !input on_wanted
+      - conditions:
+          - condition: trigger
+            id: lost
+        sequence: !input on_lost
+      - conditions:
+          - condition: trigger
+            id: wasted
+        sequence: !input on_wasted
+      - conditions:
+          - condition: trigger
+            id: respawn
+        sequence: !input on_respawn
+      - conditions:
+          - condition: trigger
+            id: enter
+        sequence: !input on_enter
+      - conditions:
+          - condition: trigger
+            id: exit
+        sequence: !input on_exit

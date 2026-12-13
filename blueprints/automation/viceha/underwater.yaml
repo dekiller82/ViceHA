@@ -1,0 +1,157 @@
+blueprint:
+  name: ViceHA - Underwater
+  description: >-
+    While you're in the water in GTA VI (ViceHA plugin), your lights move in a
+    slow blue-green wave. When you get out, they go back as they were.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/underwater.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:waves
+      input:
+        water_sensor:
+          name: In water sensor
+          description: The "In water" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: binary_sensor
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: Color lights. A light group works too.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    look:
+      name: Look
+      icon: mdi:palette
+      collapsed: true
+      input:
+        color_a:
+          name: First color
+          default: [0, 90, 255]
+          selector:
+            color_rgb: {}
+        color_b:
+          name: Second color
+          default: [0, 200, 170]
+          selector:
+            color_rgb: {}
+        brightness:
+          name: Brightness
+          default: 60
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        period:
+          name: Seconds per wave
+          default: 6
+          selector:
+            number:
+              min: 2
+              max: 30
+              unit_of_measurement: s
+        restore:
+          name: Put the lights back when you get out
+          default: true
+          selector:
+            boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  water_sensor: !input water_sensor
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
+  color_a: !input color_a
+  color_b: !input color_b
+  brightness: !input brightness
+  period: !input period
+  restore: !input restore
+  # Half the lights start on the other color, so the wave moves through the room.
+  group_a: "{{ lights[::2] }}"
+  group_b: "{{ lights[1::2] }}"
+  half_ms: "{{ (period * 500) | int }}"
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input water_sensor
+    from: "off"
+    to: "on"
+    id: "in"
+  - trigger: state
+    entity_id: !input water_sensor
+    from: "on"
+    id: "out"
+
+actions:
+  - if:
+      - condition: trigger
+        id: "in"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ restore }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - repeat:
+          while:
+            - condition: state
+              entity_id: !input water_sensor
+              state: "on"
+          sequence:
+            - repeat:
+                for_each: "{{ [[group_a, color_a], [group_b, color_b]] if group_b | count > 0 else [[group_a, color_a]] }}"
+                sequence:
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ repeat.item[0] }}"
+                    data:
+                      rgb_color: "{{ repeat.item[1] }}"
+                      brightness_pct: "{{ brightness }}"
+                      transition: "{{ period / 2 }}"
+            - delay:
+                milliseconds: "{{ half_ms }}"
+            - repeat:
+                for_each: "{{ [[group_a, color_b], [group_b, color_a]] if group_b | count > 0 else [[group_a, color_b]] }}"
+                sequence:
+                  - action: light.turn_on
+                    target:
+                      entity_id: "{{ repeat.item[0] }}"
+                    data:
+                      rgb_color: "{{ repeat.item[1] }}"
+                      brightness_pct: "{{ brightness }}"
+                      transition: "{{ period / 2 }}"
+            - delay:
+                milliseconds: "{{ half_ms }}"
+    else:
+      - if:
+          - condition: template
+            value_template: "{{ restore }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "scene.{{ scene_name }}"
+            data:
+              transition: 2
+            continue_on_error: true

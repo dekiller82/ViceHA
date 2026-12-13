@@ -1,0 +1,130 @@
+blueprint:
+  name: ViceHA - Room follows the in-game time of day
+  description: >-
+    Your lights follow the sun in GTA VI (ViceHA plugin): warm sunrise, bright
+    day, orange and pink sunset, dim blue night. They change every in-game
+    hour, and go back as they were when the game closes.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/time_of_day.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:weather-sunset
+      input:
+        hour_sensor:
+          name: Game hour sensor
+          description: The "Game hour" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: sensor
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: Color lights. A light group works too.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    look:
+      name: Look
+      icon: mdi:palette
+      collapsed: true
+      input:
+        brightness:
+          name: Brightness at midday
+          description: The other hours are dimmer, down to about a sixth of this at night.
+          default: 80
+          selector:
+            number:
+              min: 5
+              max: 100
+              unit_of_measurement: "%"
+        transition:
+          name: Fade time
+          default: 20
+          selector:
+            number:
+              min: 0
+              max: 120
+              unit_of_measurement: s
+        restore:
+          name: Put the lights back when the game closes
+          default: true
+          selector:
+            boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  hour_sensor: !input hour_sensor
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
+  brightness: !input brightness
+  transition: !input transition
+  restore: !input restore
+  hour: "{{ states(hour_sensor) | int(-1) }}"
+  before: "{{ trigger.from_state.state if trigger.from_state is not none else 'unknown' }}"
+  # Colour and share of the midday brightness for each hour, 0 to 23.
+  palette: >-
+    {{ [
+      [[40, 60, 160], 0.15], [[40, 60, 160], 0.15], [[40, 60, 160], 0.15],
+      [[40, 60, 160], 0.15], [[50, 60, 160], 0.15], [[100, 70, 150], 0.25],
+      [[255, 120, 60], 0.45], [[255, 170, 100], 0.7], [[255, 220, 180], 0.9],
+      [[255, 230, 200], 1.0], [[255, 235, 210], 1.0], [[255, 240, 220], 1.0],
+      [[255, 240, 220], 1.0], [[255, 240, 220], 1.0], [[255, 235, 210], 1.0],
+      [[255, 230, 200], 1.0], [[255, 215, 170], 0.95], [[255, 190, 120], 0.85],
+      [[255, 140, 70], 0.7], [[240, 90, 90], 0.5], [[150, 80, 170], 0.35],
+      [[70, 70, 170], 0.22], [[50, 65, 165], 0.18], [[40, 60, 160], 0.15]
+    ] }}
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input hour_sensor
+    to: ~
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ 0 <= hour <= 23 }}"
+    then:
+      - alias: "The game just started: remember the lights"
+        if:
+          - condition: template
+            value_template: "{{ restore and before in ['unavailable', 'unknown'] }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights }}"
+        data:
+          rgb_color: "{{ palette[hour][0] }}"
+          brightness_pct: "{{ [1, (brightness * palette[hour][1]) | round(0) | int] | max }}"
+          transition: "{{ transition }}"
+    else:
+      - alias: "The game closed"
+        if:
+          - condition: template
+            value_template: "{{ restore and states(hour_sensor) == 'unavailable' and before not in ['unavailable', 'unknown'] }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "scene.{{ scene_name }}"
+            data:
+              transition: 2
+            continue_on_error: true
