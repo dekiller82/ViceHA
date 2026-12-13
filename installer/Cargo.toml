@@ -1,0 +1,18 @@
+[package]
+name = "viceha-setup"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Installer for ViceHA, the GTA VI to Home Assistant plugin"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts"] }
+rfd = "0.18.0"
+windows-sys = { version = "0.101.0", features = ["Win32_System_Diagnostics_ToolHelp", "Win32_Foundation", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

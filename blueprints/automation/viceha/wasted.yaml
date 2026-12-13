@@ -1,0 +1,85 @@
+blueprint:
+  name: ViceHA - Wasted
+  description: >-
+    When you die in GTA VI (ViceHA plugin), your lights fade to a dark red,
+    and come back the way they were when you respawn.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/wasted.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    wasted_sensor:
+      name: Wasted sensor
+      description: The "Wasted" entity of your GTA VI device (ViceHA).
+      selector:
+        entity:
+          filter:
+            - integration: mqtt
+              domain: binary_sensor
+    lights:
+      name: Lights
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: light
+    color:
+      name: Color
+      default: [150, 0, 0]
+      selector:
+        color_rgb: {}
+    brightness:
+      name: Brightness
+      default: 15
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+    max_wait:
+      name: Give up after
+      description: Put the lights back after this long even if the game still says wasted.
+      default: 30
+      selector:
+        number:
+          min: 5
+          max: 120
+          unit_of_measurement: s
+
+mode: single
+max_exceeded: silent
+
+variables:
+  wasted_sensor: !input wasted_sensor
+  lights: !input lights
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input wasted_sensor
+    from: "off"
+    to: "on"
+
+actions:
+  - action: scene.create
+    data:
+      scene_id: "{{ scene_name }}"
+      snapshot_entities: "{{ lights }}"
+  - action: light.turn_on
+    target:
+      entity_id: "{{ lights }}"
+    data:
+      rgb_color: !input color
+      brightness_pct: !input brightness
+      transition: 1.5
+  - wait_template: "{{ not is_state(wasted_sensor, 'on') }}"
+    timeout:
+      seconds: !input max_wait
+  - delay:
+      seconds: 1
+  - action: scene.turn_on
+    target:
+      entity_id: "scene.{{ scene_name }}"
+    data:
+      transition: 3

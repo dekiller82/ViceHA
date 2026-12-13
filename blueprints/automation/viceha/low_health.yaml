@@ -1,0 +1,154 @@
+blueprint:
+  name: ViceHA - Pulse when health is low
+  description: >-
+    Slowly pulses your lights (red by default) while your health in GTA VI
+    (ViceHA plugin) is low, and puts them back when you heal.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/low_health.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:heart-pulse
+      input:
+        health_sensor:
+          name: Health sensor
+          description: The "Health" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: sensor
+        threshold:
+          name: Low below
+          default: 35
+          selector:
+            number:
+              min: 5
+              max: 90
+              unit_of_measurement: "%"
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    look:
+      name: Look
+      icon: mdi:palette
+      collapsed: true
+      input:
+        color:
+          name: Color
+          default: [255, 0, 0]
+          selector:
+            color_rgb: {}
+        bright:
+          name: Brightest
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        dim:
+          name: Dimmest
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        period:
+          name: Seconds per pulse
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 6
+              step: 0.5
+              unit_of_measurement: s
+        restore:
+          name: Put the lights back afterwards
+          default: true
+          selector:
+            boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  health_sensor: !input health_sensor
+  threshold: !input threshold
+  lights: !input lights
+  color: !input color
+  bright: !input bright
+  dim: !input dim
+  period: !input period
+  restore: !input restore
+  health: "{{ states(health_sensor) | int(-1) }}"
+  before: "{{ trigger.from_state.state | int(-1) if trigger.from_state is not none else -1 }}"
+  low_now: "{{ 0 < health < threshold }}"
+  low_before: "{{ 0 < before < threshold }}"
+  half_ms: "{{ (period * 500) | int }}"
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input health_sensor
+    to: ~
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ low_now }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ restore and not low_before }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - repeat:
+          while:
+            - condition: template
+              value_template: "{{ 0 < states(health_sensor) | int(-1) < threshold }}"
+          sequence:
+            - action: light.turn_on
+              target:
+                entity_id: "{{ lights }}"
+              data:
+                rgb_color: "{{ color }}"
+                brightness_pct: "{{ bright }}"
+                transition: "{{ period / 2 }}"
+            - delay:
+                milliseconds: "{{ half_ms }}"
+            - action: light.turn_on
+              target:
+                entity_id: "{{ lights }}"
+              data:
+                rgb_color: "{{ color }}"
+                brightness_pct: "{{ dim }}"
+                transition: "{{ period / 2 }}"
+            - delay:
+                milliseconds: "{{ half_ms }}"
+    else:
+      - if:
+          - condition: template
+            value_template: "{{ low_before and restore }}"
+        then:
+          - action: scene.turn_on
+            target:
+              entity_id: "scene.{{ scene_name }}"
+            data:
+              transition: 2
+            continue_on_error: true

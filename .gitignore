@@ -1,0 +1,13 @@
+build/
+release/
+test/*.dll
+test/*.exe
+test/*.asi
+test/*.lib
+test/*.exp
+test/*.obj
+test/ViceHA.ini
+test/broker.out
+dist/
+installer/target/
+test/menu_frame.txt

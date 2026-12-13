@@ -1,0 +1,232 @@
+blueprint:
+  name: ViceHA - Police lights when wanted
+  description: >-
+    Flashes your lights red and blue while you have a wanted level in GTA VI
+    (ViceHA plugin), faster with more stars. When the police lose you, the
+    lights can flash green once, and then go back exactly as they were.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/wanted_lights.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    game:
+      name: Game
+      icon: mdi:police-badge
+      input:
+        wanted_sensor:
+          name: Wanted level sensor
+          description: The "Wanted level" entity of your GTA VI device (ViceHA).
+          selector:
+            entity:
+              filter:
+                - integration: mqtt
+                  domain: sensor
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: Color lights to flash. Two or more look best.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    look:
+      name: Look
+      icon: mdi:palette
+      collapsed: true
+      input:
+        color_a:
+          name: First color
+          default: [255, 0, 0]
+          selector:
+            color_rgb: {}
+        color_b:
+          name: Second color
+          default: [0, 0, 255]
+          selector:
+            color_rgb: {}
+        brightness:
+          name: Brightness
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        alternate:
+          name: Split the lights
+          description: >-
+            Half the lights show the first color while the other half show the
+            second, like a light bar. Off: all lights change color together.
+          default: true
+          selector:
+            boolean: {}
+        escaped_flash:
+          name: Flash when the police lose you
+          default: true
+          selector:
+            boolean: {}
+        escaped_color:
+          name: Color when the police lose you
+          default: [0, 255, 0]
+          selector:
+            color_rgb: {}
+    timing:
+      name: Timing
+      icon: mdi:timer-outline
+      collapsed: true
+      input:
+        min_stars:
+          name: Start at this many stars
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 6
+              mode: slider
+        interval:
+          name: Flash speed
+          description: >-
+            Seconds per color at one star. Very short times can flood some
+            Zigbee or Wi-Fi lights; 0.6 s or more is safe for most.
+          default: 0.8
+          selector:
+            number:
+              min: 0.3
+              max: 3
+              step: 0.1
+              unit_of_measurement: s
+        speed_up:
+          name: Faster with more stars
+          default: true
+          selector:
+            boolean: {}
+        restore:
+          name: Put the lights back afterwards
+          default: true
+          selector:
+            boolean: {}
+
+mode: restart
+max_exceeded: silent
+
+variables:
+  wanted_sensor: !input wanted_sensor
+  lights: !input lights
+  color_a: !input color_a
+  color_b: !input color_b
+  brightness: !input brightness
+  alternate: !input alternate
+  escaped_flash: !input escaped_flash
+  escaped_color: !input escaped_color
+  min_stars: !input min_stars
+  interval: !input interval
+  speed_up: !input speed_up
+  restore: !input restore
+  stars: "{{ states(wanted_sensor) | int(0) }}"
+  previous: "{{ trigger.from_state.state | int(0) if trigger.from_state is not none else 0 }}"
+  group_a: "{{ lights[::2] if alternate and lights | count > 1 else lights }}"
+  group_b: "{{ lights[1::2] if alternate and lights | count > 1 else [] }}"
+  step_ms: >-
+    {% set s = interval / (1 + 0.25 * (stars - 1)) if speed_up and stars > 1 else interval %}
+    {{ ([s, 0.3] | max * 1000) | int }}
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+
+triggers:
+  - trigger: state
+    entity_id: !input wanted_sensor
+    to: ~
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ stars >= min_stars }}"
+    then:
+      - alias: "Just became wanted: remember the lights"
+        if:
+          - condition: template
+            value_template: "{{ restore and previous < min_stars }}"
+        then:
+          - action: scene.create
+            data:
+              scene_id: "{{ scene_name }}"
+              snapshot_entities: "{{ lights }}"
+      - alias: "Flash until the wanted level changes (a change restarts this with the new speed)"
+        repeat:
+          while:
+            - condition: template
+              value_template: "{{ states(wanted_sensor) | int(0) >= min_stars }}"
+          sequence:
+            - action: light.turn_on
+              target:
+                entity_id: "{{ group_a }}"
+              data:
+                rgb_color: "{{ color_a }}"
+                brightness_pct: "{{ brightness }}"
+                transition: 0
+            - if:
+                - condition: template
+                  value_template: "{{ group_b | count > 0 }}"
+              then:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ group_b }}"
+                  data:
+                    rgb_color: "{{ color_b }}"
+                    brightness_pct: "{{ brightness }}"
+                    transition: 0
+            - delay:
+                milliseconds: "{{ step_ms }}"
+            - action: light.turn_on
+              target:
+                entity_id: "{{ group_a }}"
+              data:
+                rgb_color: "{{ color_b }}"
+                brightness_pct: "{{ brightness }}"
+                transition: 0
+            - if:
+                - condition: template
+                  value_template: "{{ group_b | count > 0 }}"
+              then:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ group_b }}"
+                  data:
+                    rgb_color: "{{ color_a }}"
+                    brightness_pct: "{{ brightness }}"
+                    transition: 0
+            - delay:
+                milliseconds: "{{ step_ms }}"
+    else:
+      - alias: "Was wanted: the police lost you, or the game closed"
+        if:
+          - condition: template
+            value_template: "{{ previous >= min_stars }}"
+        then:
+          - if:
+              - condition: template
+                value_template: "{{ escaped_flash and stars == 0 and states(wanted_sensor) not in ['unavailable', 'unknown'] }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lights }}"
+                data:
+                  rgb_color: "{{ escaped_color }}"
+                  brightness_pct: "{{ brightness }}"
+                  transition: 0
+              - delay:
+                  milliseconds: 1500
+          - if:
+              - condition: template
+                value_template: "{{ restore }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: "scene.{{ scene_name }}"
+                data:
+                  transition: 1
+                continue_on_error: true
