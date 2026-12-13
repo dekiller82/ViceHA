@@ -295,3 +295,21 @@ mod live {
         println!("ViceHA: {:?}", super::check("0.0.1").err());
     }
 }
+
+#[cfg(test)]
+mod live_viceha {
+    /// The real ViceHA release, as an older Setup sees it: `cargo test -- --ignored live_viceha --nocapture`.
+    #[test]
+    #[ignore]
+    fn older_setup_finds_and_verifies_the_release() {
+        use sha2::{Digest, Sha256};
+        let r = super::check("0.0.1").unwrap().expect("a newer release");
+        println!("found {} at {}", r.version, r.page);
+        let sums = super::http_get(&r.sha_url, 4096, false).unwrap();
+        let want = String::from_utf8_lossy(&sums).split_whitespace().next().unwrap().to_string();
+        let exe = super::http_get(&r.exe_url, 64 << 20, false).unwrap();
+        assert_eq!(super::hex(&Sha256::digest(&exe)), want);
+        println!("downloaded {} bytes, SHA-256 matches", exe.len());
+        assert!(super::check(env!("CARGO_PKG_VERSION")).unwrap().is_none(), "this version is the latest");
+    }
+}
