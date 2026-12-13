@@ -46,7 +46,13 @@ cargo build --release --manifest-path installer\Cargo.toml || goto fail
 for /f tokens^=2^ delims^=^" %%V in ('findstr /C:"kVersion = " "%~dp0src\viceha.cpp"') do set "VER=%%V"
 rem A fixed name, so github.com/.../releases/latest/download/ViceHA-Setup.exe always works and Setup can update itself.
 copy /y installer\target\release\viceha-setup.exe release\ViceHA-Setup.exe >nul || goto fail
-powershell -NoProfile -Command "$h=(Get-FileHash -Algorithm SHA256 release\ViceHA-Setup.exe).Hash.ToLower(); [IO.File]::WriteAllText('release\ViceHA-Setup.exe.sha256', $h + '  ViceHA-Setup.exe' + [char]10)" || goto fail
+rem The checksum Setup's self-update checks. certutil comes with Windows (Get-FileHash can be missing).
+set "SHA="
+for /f "skip=1 delims=" %%L in ('certutil -hashfile release\ViceHA-Setup.exe SHA256') do if not defined SHA set "SHA=%%L"
+set "SHA=%SHA: =%"
+if "%SHA:~63,1%"=="" (echo No SHA-256 for ViceHA-Setup.exe. & goto fail)
+if not "%SHA:~64,1%"=="" (echo No SHA-256 for ViceHA-Setup.exe. & goto fail)
+> release\ViceHA-Setup.exe.sha256 echo %SHA%  ViceHA-Setup.exe
 echo Built release\ViceHA-Setup.exe (ViceHA %VER%)
 goto done
 :fail
