@@ -60,7 +60,7 @@ private:
     std::string out_, in_;
     std::string subTopic_;
     std::string error_;
-    uint64_t nextAttempt_ = 0, lastSent_ = 0, lastHeard_ = 0, stateSince_ = 0;
+    uint64_t nextAttempt_ = 0, lastSent_ = 0, lastHeard_ = 0, lastPing_ = 0, stateSince_ = 0;
     uint32_t backoffMs_ = 2000;
     uint16_t packetId_ = 1;
     sockaddr_storage addr_{};

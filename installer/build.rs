@@ -26,6 +26,10 @@ fn main() {
         .and_then(|l| l.split('"').nth(1))
         .expect("kVersion in src/viceha.cpp")
         .to_string();
+    let marker = format!("\"ViceHA-version:{plugin}\"");
+    if !cpp.contains(&marker) {
+        panic!("src/viceha.cpp: ViceHA_version must say {marker}, like kVersion");
+    }
     let crate_ver = std::env::var("CARGO_PKG_VERSION").unwrap();
     if plugin != crate_ver {
         panic!("version mismatch: src/viceha.cpp says {plugin}, installer/Cargo.toml says {crate_ver}. Make them the same.");

@@ -28,13 +28,15 @@ const BAD: Color32 = Color32::from_rgb(0xF2, 0x5F, 0x5C);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Page {
+    Overview,
     Game,
     Home,
     Install,
     Effects,
 }
 
-const PAGES: [(Page, &str, &str); 4] = [
+const PAGES: [(Page, &str, &str); 5] = [
+    (Page::Overview, "Overview", "Updates and what's installed"),
     (Page::Game, "Game", "Where your emulator is"),
     (Page::Home, "Home Assistant", "Your MQTT login"),
     (Page::Install, "Install", "Put the files in place"),
@@ -114,6 +116,7 @@ impl App {
                 "2" => Page::Home,
                 "3" => Page::Install,
                 "4" => Page::Effects,
+                "5" => Page::Overview,
                 _ => Page::Game,
             };
         }
@@ -128,8 +131,11 @@ impl App {
             // Screenshots for the README: never show anyone's own login.
             app.settings = install::Settings::default();
         }
-        if app.just_updated && app.found.is_some() {
-            app.page = Page::Install;
+        // Installed already: open on the overview, with its update buttons.
+        if std::env::var_os("VICEHA_SETUP_PAGE").is_none()
+            && app.found.as_ref().is_some_and(|f| install::status(&f.mods).viceha.is_some())
+        {
+            app.page = Page::Overview;
         }
         app
     }
@@ -229,7 +235,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Setup is updated to {VERSION}. Click Install on the Install page to update ViceHA in your game too."
+                                "Setup is updated to {VERSION}. Click \"Update ViceHA in the game\" on the Overview page to update your game too."
                             ))
                             .color(TEXT),
                         );
@@ -392,6 +398,16 @@ fn shown(p: &std::path::Path) -> String {
     }
 }
 
+/// The my.home-assistant.io link that imports one of ViceHA's blueprints.
+fn import_url(file: &str) -> String {
+    let src = format!("{REPO}/blob/main/blueprints/automation/viceha/{file}");
+    let enc: String = src
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect();
+    format!("https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url={enc}")
+}
+
 fn open_url(url: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
@@ -427,6 +443,7 @@ impl eframe::App for App {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     self.update_banner(ui, &ctx);
                     match self.page {
+                    Page::Overview => self.page_overview(ui, &ctx),
                     Page::Game => self.page_game(ui, &ctx),
                     Page::Home => self.page_home(ui, &ctx),
                     Page::Install => self.page_install(ui),
@@ -443,7 +460,7 @@ impl App {
             Page::Game => self.found.is_some(),
             Page::Home => matches!(&*self.test.lock().unwrap(), Some(Ok(_))),
             Page::Install => self.found.as_ref().is_some_and(|f| install::status(&f.mods).viceha == Some(true)),
-            Page::Effects => false,
+            Page::Effects | Page::Overview => false,
         }
     }
 
@@ -469,12 +486,14 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
                         let c = r.center();
                         ui.painter().circle_stroke(c, 12.0, Stroke::new(1.5, col));
-                        if done {
+                        if *p == Page::Overview {
+                            ui.painter().circle_filled(c, 4.0, col);
+                        } else if done {
                             // A drawn tick: the built-in fonts have no check mark.
                             let pts = vec![c + Vec2::new(-5.0, 0.5), c + Vec2::new(-1.5, 4.0), c + Vec2::new(5.5, -4.0)];
                             ui.painter().line(pts, Stroke::new(2.0, col));
                         } else {
-                            let n = format!("{}", i + 1);
+                            let n = format!("{i}");
                             ui.painter().text(c, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(13.0), col);
                         }
                         ui.vertical(|ui| {
@@ -685,6 +704,10 @@ impl App {
                     ui.label("Messages in game");
                     ui.checkbox(&mut self.settings.notifications, "show them");
                     ui.end_row();
+                    ui.label("New versions");
+                    ui.checkbox(&mut self.settings.check_updates, "say so in game and in Home Assistant")
+                        .on_hover_text("Once per game start ViceHA asks GitHub for the newest version number. Nothing is downloaded.");
+                    ui.end_row();
                     ui.label("Experimental");
                     ui.checkbox(&mut self.settings.experimental, "siren and on-a-bike values");
                     ui.end_row();
@@ -762,21 +785,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             if primary(ui, if st.viceha.is_some() { "Install / update" } else { "Install" }, !blocked) {
-                let plan = install::Plan { mods: &f.mods, settings: &self.settings, install_vicehook: self.install_vicehook };
-                match install::install(&plan) {
-                    Ok(log) => {
-                        self.log = log.into_iter().map(|l| (true, l)).collect();
-                        self.outcome = Some(Outcome::Good(format!(
-                            "Done. Start the game: \"ViceHA: connected to Home Assistant\" shows in the corner, and F{} opens the debug menu.",
-                            self.settings.debug_key
-                        )));
-                    }
-                    Err((e, log)) => {
-                        self.log = log.into_iter().map(|l| (true, l)).collect();
-                        self.log.push((false, e.clone()));
-                        self.outcome = Some(Outcome::Bad(e));
-                    }
-                }
+                self.do_install(&f.mods);
             }
             ui.add_space(20.0);
             if ui.add_enabled(!blocked && (st.viceha.is_some() || st.ini), egui::Button::new("Uninstall ViceHA")).clicked() {
@@ -793,6 +802,29 @@ impl App {
             }
             ui.checkbox(&mut self.remove_vicehook_too, "and ViceHook");
         });
+        self.outcome_card(ui);
+        self.next(ui, Page::Effects, true);
+    }
+
+    fn do_install(&mut self, mods: &std::path::Path) {
+        let plan = install::Plan { mods, settings: &self.settings, install_vicehook: self.install_vicehook };
+        match install::install(&plan) {
+            Ok(log) => {
+                self.log = log.into_iter().map(|l| (true, l)).collect();
+                self.outcome = Some(Outcome::Good(format!(
+                    "Done. Start the game: \"ViceHA: connected to Home Assistant\" shows in the corner, and F{} opens the debug menu.",
+                    self.settings.debug_key
+                )));
+            }
+            Err((e, log)) => {
+                self.log = log.into_iter().map(|l| (true, l)).collect();
+                self.log.push((false, e.clone()));
+                self.outcome = Some(Outcome::Bad(e));
+            }
+        }
+    }
+
+    fn outcome_card(&self, ui: &mut egui::Ui) {
         if let Some(o) = &self.outcome {
             ui.add_space(6.0);
             card(ui, |ui| {
@@ -805,29 +837,142 @@ impl App {
                 }
             });
         }
-        self.next(ui, Page::Effects, true);
+    }
+
+    /// After setup: what's installed, what can be updated, and the Home Assistant side.
+    fn page_overview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        heading(ui, "Overview", "What's installed, and everything you need after setup.");
+        let Some(f) = self.found.clone() else {
+            card(ui, |ui| {
+                ui.label(RichText::new("ViceHA isn't set up yet.").strong());
+                ui.label(RichText::new("Start with step 1: pick your emulator.").color(DIM));
+                if primary(ui, "Start", true) {
+                    self.page = Page::Game;
+                }
+            });
+            return;
+        };
+        let st = install::status(&f.mods);
+        let blocked = !self.running.is_empty();
+
+        // 1. The plugin in the game.
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("ViceHA in your game").strong().size(17.0));
+                match st.viceha {
+                    Some(true) => chip(ui, GOOD, &format!("{VERSION}, up to date")),
+                    Some(false) => chip(ui, WARN, &format!("{}: update to {VERSION}", st.viceha_version.as_deref().unwrap_or("older version"))),
+                    None => chip(ui, DIM, "not installed"),
+                }
+            });
+            ui.label(RichText::new(format!("{}  ·  {}", f.kind.name(), shown(&f.mods))).small().color(DIM));
+            match st.vicehook {
+                Some(true) => ui.label(RichText::new(format!("ViceHook {} is installed.", install::VICEHOOK_VERSION)).color(DIM)),
+                Some(false) => ui.label(RichText::new("Another ViceHook is installed (kept; change it on the Install page).").color(DIM)),
+                None => ui.label(RichText::new("ViceHook is missing: nothing will load ViceHA. Install it on the Install page.").color(WARN)),
+            };
+            if blocked {
+                ui.label(RichText::new(format!("Close {} to update: its files can't be changed while it runs.", self.running.join(", "))).color(WARN));
+            }
+            ui.horizontal(|ui| {
+                match st.viceha {
+                    Some(false) => {
+                        if primary(ui, "Update ViceHA in the game", !blocked) {
+                            self.do_install(&f.mods);
+                        }
+                    }
+                    None => {
+                        if primary(ui, "Install", true) {
+                            self.page = Page::Install;
+                        }
+                    }
+                    Some(true) => {}
+                }
+                if ui.button("Change the MQTT login").clicked() {
+                    self.page = Page::Home;
+                }
+                if ui.button("Install / uninstall").clicked() {
+                    self.page = Page::Install;
+                }
+            });
+            ui.label(
+                RichText::new("Your settings in ViceHA.ini are kept, and replaced files go to the ViceHA-backup folder.")
+                    .small()
+                    .color(DIM),
+            );
+        });
+        self.outcome_card(ui);
+        ui.add_space(4.0);
+
+        // 2. Setup itself (the banner above says when a new one is out).
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("ViceHA Setup").strong().size(17.0));
+                let (c, t, busy) = match &*self.upd.lock().unwrap() {
+                    Upd::Checking => (DIM, "checking...".to_string(), true),
+                    Upd::Latest => (GOOD, format!("{VERSION}, up to date"), false),
+                    Upd::Available(r) => (WARN, format!("{} is out: use Update now above", r.version), false),
+                    Upd::Downloading(v) => (DIM, format!("downloading {v}..."), true),
+                    Upd::Failed(_) => (DIM, format!("{VERSION}, couldn't check"), false),
+                };
+                chip(ui, c, &t);
+                if !busy && ui.small_button("Check again").clicked() {
+                    self.check_update(ctx);
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "Setup updates itself from GitHub. After that, \"Update ViceHA in the game\" here puts the new plugin in your game.",
+                )
+                .color(DIM),
+            );
+        });
+        ui.add_space(4.0);
+
+        // 3. Home Assistant.
+        card(ui, |ui| {
+            ui.label(RichText::new("Light effects in Home Assistant").strong().size(17.0));
+            ui.label(
+                RichText::new(
+                    "One automation does every light effect: tick the ones you want (police, wasted, low health, \
+                     underwater, driving, weather, time of day). Your lights are put back exactly as they were when \
+                     no effect is on any more.",
+                )
+                .color(DIM),
+            );
+            ui.horizontal(|ui| {
+                if ui.button("Add the blueprint").clicked() {
+                    open_url(&import_url("lights.yaml"));
+                }
+                if ui.button("Open blueprints in Home Assistant").clicked() {
+                    open_url("https://my.home-assistant.io/redirect/blueprints/");
+                }
+            });
+            ui.label(
+                RichText::new(
+                    "To update a blueprint you already have: in Home Assistant's Blueprints list, open the three-dot menu \
+                     next to it and choose \"Re-import blueprint\". Your automations keep their settings.",
+                )
+                .small()
+                .color(DIM),
+            );
+        });
+        ui.add_space(4.0);
+        self.device_card(ui, ctx);
     }
 
     fn page_effects(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        heading(ui, "Effects", "Pick an effect, choose your GTA VI sensor and your lights in Home Assistant, done.");
-        ui.label(
-            RichText::new(
-                "Every light effect puts your lights back afterwards. Effects that can run at the same time \
-                 (police and wasted, say) are best given different lights.",
-            )
-            .small()
-            .color(DIM),
-        );
+        heading(ui, "Effects", "Add a blueprint, make an automation from it, pick your lights, done.");
         self.device_card(ui, ctx);
         ui.add_space(4.0);
         let effects = [
-            ("Police lights", "Red and blue while you're wanted, faster with more stars. A green flash when you lose them.", "wanted_lights.yaml"),
-            ("Low health", "A slow red pulse when your health drops.", "low_health.yaml"),
-            ("Wasted", "Dark red when you die, back to normal when you respawn.", "wasted.yaml"),
-            ("Time of day", "Your room follows the in-game sun: sunrise, bright day, sunset, dim blue night.", "time_of_day.yaml"),
-            ("Weather mood", "Lightning flashes in a thunderstorm, and a tint for rain and fog.", "weather.yaml"),
-            ("Speed", "While you drive, from calm blue to hot red the faster you go.", "speed.yaml"),
-            ("Underwater", "A slow blue-green wave while you're in the water.", "underwater.yaml"),
+            (
+                "Light effects (all in one)",
+                "Police lights, Wasted, low health, underwater, driving speed, weather and time of day in one automation: \
+                 tick the ones you want. The most important one shows, and your lights go back to exactly how they were \
+                 when no effect is on any more.",
+                "lights.yaml",
+            ),
             (
                 "Your own actions",
                 "Run anything on game started or closed, wanted, lost the police, wasted, respawn, in or out of a car. \
@@ -844,17 +989,21 @@ impl App {
                         ui.label(RichText::new(what).color(DIM));
                     });
                     if ui.button("Add to Home Assistant").clicked() {
-                        let src = format!("{REPO}/blob/main/blueprints/automation/viceha/{file}");
-                        let enc: String = src
-                            .bytes()
-                            .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
-                            .collect();
-                        open_url(&format!("https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url={enc}"));
+                        open_url(&import_url(file));
                     }
                 });
             });
             ui.add_space(4.0);
         }
+        ui.label(
+            RichText::new(
+                "Moving from ViceHA 0.3's single-effect blueprints (police, wasted, ...)? Turn those automations off, or \
+                 they and Light effects fight over the same lights. They stay on GitHub for anyone who wants them.",
+            )
+            .small()
+            .color(DIM),
+        );
+        ui.add_space(4.0);
         card(ui, |ui| {
             ui.label(RichText::new("Try it without playing").strong().size(17.0));
             ui.label(

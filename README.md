@@ -53,7 +53,12 @@ You need an **MQTT broker** that Home Assistant uses: Settings > Apps > Mosquitt
 
 Setup checks GitHub for a new release when it starts (it only asks GitHub's API for the latest release; nothing about
 you is sent). When there is one, click **Update now**: Setup downloads the new version from the release, checks its
-SHA-256 checksum, replaces itself and restarts. Then click **Install** to update ViceHA in your game.
+SHA-256 checksum, replaces itself and restarts. Then click **Update ViceHA in the game** on the **Overview** page,
+which is where Setup opens once ViceHA is installed. It also shows what's installed and has the blueprint links.
+
+ViceHA itself tells you about new versions too: once per game start it asks GitHub for the newest version number (nothing
+is downloaded), then shows a note in game, shows it in the debug menu's title, and adds a **ViceHA** update entity to
+Home Assistant, listed under Settings > Updates. Turn this off in Setup (More settings) or with `check_updates=0`.
 
 ### Without the exe
 
@@ -76,31 +81,45 @@ Press **F8** in game (change the key in Setup or `debug_key` in `ViceHA.ini`).
 
 ## Effects: the blueprints
 
-The `blueprints` folder has eight ready-made effects. In each one, you pick the sensor and the lights in Home Assistant's
-UI.
+### Light effects (all in one)
 
-| Blueprint | Does |
+**ViceHA - Light effects** (`lights.yaml`) does every light effect in one automation. Tick the ones you want and set
+their colours:
+
+| Effect | Does |
 |---|---|
-| **Police lights when wanted** | Red/blue flashing while wanted, faster with more stars. When you lose the police, a green flash, then the lights go back as they were |
-| **Pulse when health is low** | A slow red pulse below a health you choose |
-| **Wasted** | The lights fade to dark red when you die, and come back when you respawn |
-| **Room follows the in-game time of day** | Sunrise, bright day, orange and pink sunset, dim blue night, every in-game hour |
-| **Weather mood** | Lightning flashes in a thunderstorm, a tint for rain and fog |
-| **Lights follow your speed** | While you drive: calm blue when slow, hot red and bright at top speed |
+| **Wasted** | Dark red when you die |
+| **Police** | Red/blue flashing while wanted, faster with more stars, a green flash when you lose them |
+| **Low health** | A slow red pulse below a health you choose |
 | **Underwater** | A slow blue-green wave while you're in the water |
-| **Your own actions on game events** | Runs anything you pick when the game starts or closes, you're wanted or lose the police, you're wasted or respawn, or get in or out of a vehicle |
+| **Driving** | While you drive: calm blue when slow, hot red and bright at top speed |
+| **Weather** | Lightning flashes in a thunderstorm, a tint for rain and fog |
+| **Time of day** | Sunrise, bright day, sunset, dim blue night, every in-game hour, when nothing else shows |
 
-To add one:
-1. Click **Add to Home Assistant** on Setup's Effects page. Or go to Settings > Automations & scenes > Blueprints >
-   **Import blueprint** and paste the blueprint's GitHub link, or copy the files into
-   `config/blueprints/automation/viceha/`.
+When several apply, the one highest in this list shows. Before the first effect starts, your lights are remembered
+once; when no effect applies any more (or the game closes), they go back to exactly that, light by light (light groups
+work). The game sensors are filled in already.
+
+To add it:
+1. Click **Add the blueprint** on Setup's Overview page (or **Add to Home Assistant** on the Effects page). Or go to
+   Settings > Automations & scenes > Blueprints > **Import blueprint** and paste the blueprint's GitHub link, or copy
+   the files into `config/blueprints/automation/viceha/`.
 2. Click it and **Create automation**.
-3. Pick your **GTA VI** sensor and your lights, then save.
+3. Pick your lights, tick the effects you want, and save.
 
-Every light effect remembers your lights first and puts them back afterwards. Light groups work: they're opened up
-into their lights, so each light gets its own colour back. Give each effect its own lights, or at least
-don't pair Wanted and Wasted on the same lights: two effects that restore the same lights can put each other's colours
-back.
+To update a blueprint later: in Home Assistant's Blueprints list, the three-dot menu next to it > **Re-import
+blueprint**. Your automations keep their settings.
+
+### Your own actions
+
+**Your own actions on game events** (`game_events.yaml`) runs anything you pick when the game starts or closes, you're
+wanted or lose the police, you're wasted or respawn, or get in or out of a vehicle.
+
+### Single effects (from 0.3)
+
+The single-effect blueprints (`wanted_lights`, `low_health`, `wasted`, `time_of_day`, `weather`, `speed`,
+`underwater`) still work. Don't use them on the same lights as Light effects, or as each other: each one remembers and
+restores the lights on its own, so they can put each other's colours back.
 
 ### More ideas
 
@@ -121,6 +140,7 @@ Any automation can use these entities, or start from **Your own actions on game 
 | `[game] update_ms` | 100 | how often the game is read |
 | `[game] experimental` | 0 | 1 adds On a bike and Siren on |
 | `[game] notifications` | 1 | 0 hides the corner messages |
+| `[game] check_updates` | 1 | 0: don't ask GitHub for the newest version |
 | `[game] debug_key` | F8 | F1 to F12 |
 
 Your password is stored in plain text in this file and sent unencrypted over your home network: plain MQTT has no

@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 #include "main.h"
 static void (*g_main)() = nullptr;
 static void* g_host = nullptr; static void* g_script = nullptr;
@@ -23,10 +24,17 @@ VH_API uint64_t* nativeCall() {
     case 0x158C3F087DC97878ull: g_ret[0] = 150; break;                            // health
     case 0x92E8F3C3EA28A89Full: g_ret[0] = 200; break;                            // max
     case 0x3D4E6E6637D30DF7ull: g_ret[0] = 22; break;
-    case 0x47DC2440B1E9DDCEull: g_ret[0] = 5; break;
+    case 0x47DC2440B1E9DDCEull: {  // minute; FAKEVH_LONG=1: the clock runs, so ViceHA sends an update every few reads
+        static const bool run = getenv("FAKEVH_LONG") != nullptr;
+        g_ret[0] = run ? (g_frame / 5) % 60 : 5;
+    } break;
     case 0x09D5557CAEFDE2C9ull: g_ret[0] = joaat("am_thunder_storm"); break;
     case 0x3ECFDDB46CE4A0B3ull: { float f = 0.5f; memcpy(g_ret, &f, 4); } break;
-    case 0x5ACC207E04945AEFull: { float f = 10.f; memcpy(g_ret, &f, 4); } break;
+    case 0x5ACC207E04945AEFull: {  // speed; FAKEVH_LONG=1: changes every frame, like driving (an update each read)
+        static const bool vary = getenv("FAKEVH_LONG") != nullptr;
+        float f = vary ? 10.f + float(g_frame % 30) : 10.f;
+        memcpy(g_ret, &f, 4);
+    } break;
     }
     return g_ret;
 }
@@ -56,8 +64,9 @@ extern "C" __declspec(dllexport) int runHost(const wchar_t* asi, int frames) {
     if (!m || !g_main) { printf("load failed %lu\n", GetLastError()); return 1; }
     g_script = CreateFiber(256 * 1024, fiberMain, nullptr);
     auto key = [](DWORD k) { if (g_kb) { g_kb(k, 1, 0, 0, 0, 0, 0); g_kb(k, 1, 0, 0, 0, 1, 1); } };
+    const bool longRun = getenv("FAKEVH_LONG") != nullptr;  // no debug menu: test mode would freeze the values
     for (g_frame = 0; g_frame < frames; ++g_frame) {
-        if (g_frame == 30) key(VK_F8);
+        if (g_frame == 30 && !longRun) key(VK_F8);
         if (g_frame == 32) key(VK_DOWN);
         if (g_frame == 33) { key(VK_RIGHT); key(VK_RIGHT); key(VK_RIGHT); }
         if (g_frame == 34) { key(VK_DOWN); key(VK_LEFT); key(VK_LEFT); }  // health 75 -> 65

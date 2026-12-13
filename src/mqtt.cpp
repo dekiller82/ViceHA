@@ -250,7 +250,7 @@ void Client::poll(uint64_t now) {
             if (!opt_.password.empty()) putStr(b, opt_.password);
             queuePacket(0x10, b);
             status_ = Status::WaitingForAck;
-            stateSince_ = lastHeard_ = lastSent_ = now;
+            stateSince_ = lastHeard_ = lastSent_ = lastPing_ = now;
         } else if (now - stateSince_ > 5000) {
             return fail("no answer from " + opt_.host + ":" + std::to_string(opt_.port) + " in 5 s", now);
         }
@@ -265,9 +265,13 @@ void Client::poll(uint64_t now) {
     if (!readIncoming(now)) return;
     if (status_ == Status::WaitingForAck && now - stateSince_ > 5000) return fail("the broker didn't answer the login", now);
     if (status_ == Status::Connected) {
-        if (now - lastSent_ > opt_.keepAliveSeconds * 500ull) {
+        // Ping when we've sent nothing for half the keep-alive (the broker wants to hear from us), and also when we've
+        // heard nothing for that long: our QoS 0 publishes get no answer, so while the game sends updates all the
+        // time the broker's PINGRESP is the only way to know the connection still works.
+        const uint64_t half = opt_.keepAliveSeconds * 500ull;
+        if (now - lastSent_ > half || (now - lastHeard_ > half && now - lastPing_ > half)) {
             queuePacket(0xC0, {});  // PINGREQ
-            lastSent_ = now;
+            lastSent_ = lastPing_ = now;
             flush();
         }
         if (now - lastHeard_ > opt_.keepAliveSeconds * 1500ull) return fail("the broker stopped answering", now);

@@ -11,3 +11,6 @@ test/broker.out
 dist/
 installer/target/
 test/menu_frame.txt
+test/*.out
+test/*-old.asi
+test/ViceHA-new.asi

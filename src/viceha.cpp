@@ -12,16 +12,22 @@
 
 #include <windows.h>
 
+#include <winhttp.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <string>
 #include <vector>
 
 #include "natives.h"  // ViceHook SDK
 
+// ViceHA Setup reads the installed version from this text in ViceHA.asi (exported, so the linker keeps it).
+extern "C" __declspec(dllexport) const char ViceHA_version[] = "ViceHA-version:0.3.1";
+
 namespace {
 
-constexpr const char* kVersion = "0.3.0";
+constexpr const char* kVersion = "0.3.1";
 
 // ---- settings (ViceHA.ini beside ViceHA.asi) ------------------------------------------------------------------
 struct Config {
@@ -33,6 +39,7 @@ struct Config {
     int updateMs = 100;
     bool experimental = false;
     bool notifications = true;
+    bool checkUpdates = true;
     int debugKey = VK_F8;  // opens the debug menu
 };
 
@@ -97,6 +104,8 @@ const char* kTemplate =
     "experimental=0\r\n"
     "; 0: no messages in the corner of the screen.\r\n"
     "notifications=1\r\n"
+    "; 1: once per game start, ask GitHub whether a newer ViceHA is out, and say so. Nothing is downloaded.\r\n"
+    "check_updates=1\r\n"
     "; The key that opens ViceHA's debug menu (F1 to F12), where you can see the values and test your automations.\r\n"
     "debug_key=F8\r\n";
 
@@ -121,6 +130,7 @@ bool loadConfig() {
     g_cfg.updateMs = std::clamp(iniInt("game", "update_ms", 100), 50, 2000);
     g_cfg.experimental = iniInt("game", "experimental", 0) != 0;
     g_cfg.notifications = iniInt("game", "notifications", 1) != 0;
+    g_cfg.checkUpdates = iniInt("game", "check_updates", 1) != 0;
     {
         const std::string k = iniString("game", "debug_key", "F8");
         const int n = (k.size() >= 2 && (k[0] == 'F' || k[0] == 'f')) ? atoi(k.c_str() + 1) : 0;
@@ -341,6 +351,92 @@ void publishDiscovery() {
     }
 }
 
+// ---- is a newer ViceHA out? ------------------------------------------------------------------------------------------
+// Once per game start (unless check_updates=0) a thread asks GitHub for the newest release's version number. Nothing is
+// downloaded or installed: the game shows a note, the debug menu and Home Assistant (an update entity) show it, and
+// ViceHA Setup does the updating.
+std::atomic<bool> g_checkDone{false};
+char g_latest[24] = "";  // written by the thread before g_checkDone
+
+int versionCompare(const char* a, const char* b) {
+    int x[3] = {}, y[3] = {};
+    sscanf(a, "%d.%d.%d", &x[0], &x[1], &x[2]);
+    sscanf(b, "%d.%d.%d", &y[0], &y[1], &y[2]);
+    for (int i = 0; i < 3; ++i)
+        if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1;
+    return 0;
+}
+bool newerOut() { return g_checkDone && g_latest[0] && versionCompare(g_latest, kVersion) > 0; }
+
+DWORD WINAPI checkThread(void* self) {
+    std::string body;
+    if (HINTERNET s = WinHttpOpen(L"ViceHA-plugin", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
+                                  WINHTTP_NO_PROXY_BYPASS, 0)) {
+        WinHttpSetTimeouts(s, 5000, 5000, 5000, 10000);
+        if (HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+            if (HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/repos/dekiller82/ViceHA/releases/latest", nullptr,
+                                                 WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+                if (WinHttpSendRequest(r, L"Accept: application/vnd.github+json", DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                    WinHttpReceiveResponse(r, nullptr)) {
+                    DWORD code = 0, len = sizeof code;
+                    WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
+                                        &code, &len, WINHTTP_NO_HEADER_INDEX);
+                    char buf[8192];
+                    DWORD got = 0;
+                    while (code == 200 && body.size() < 512 * 1024 && WinHttpReadData(r, buf, sizeof buf, &got) && got)
+                        body.append(buf, got);
+                }
+                WinHttpCloseHandle(r);
+            }
+            WinHttpCloseHandle(c);
+        }
+        WinHttpCloseHandle(s);
+    }
+    // "tag_name": "v1.2.3": only digits and dots are taken.
+    const size_t k = body.find("\"tag_name\"");
+    if (k != std::string::npos) {
+        size_t q = body.find('"', body.find(':', k) + 1);
+        if (q != std::string::npos && body.compare(q + 1, 1, "v") == 0) ++q;
+        std::string v;
+        for (size_t i = q + 1; q != std::string::npos && i < body.size() && v.size() < 20; ++i) {
+            if (!isdigit(uint8_t(body[i])) && body[i] != '.') break;
+            v += body[i];
+        }
+        if (std::count(v.begin(), v.end(), '.') == 2) memcpy(g_latest, v.c_str(), v.size() + 1);
+    }
+    g_checkDone = true;
+    FreeLibraryAndExitThread(HMODULE(self), 0);  // the reference taken in startCheck: a plugin reload waits for us
+}
+
+void startCheck() {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&checkThread), &self)) return;
+    if (HANDLE t = CreateThread(nullptr, 0, checkThread, self, 0, nullptr)) CloseHandle(t);
+    else FreeLibrary(self);
+}
+
+std::string updateTopic() { return g_cfg.topic + "/update"; }
+
+// The update entity: Home Assistant lists it under Settings > Updates when a newer ViceHA is out.
+void publishUpdate() {
+    if (!g_client || !g_client->connected()) return;
+    const std::string topic = g_cfg.discoveryPrefix + "/update/" + g_cfg.topic + "/viceha/config";
+    if (!g_cfg.checkUpdates) {
+        g_client->publish(topic, "", true);
+        return;
+    }
+    const std::string dev = "{\"identifiers\":[\"" + g_cfg.topic + "\"],\"name\":\"" + jsonEscape(g_cfg.deviceName) + "\"}";
+    g_client->publish(topic,
+                      "{\"name\":\"ViceHA\",\"unique_id\":\"" + g_cfg.topic + "_viceha_update\",\"default_entity_id\":\"update." +
+                          g_cfg.topic + "_viceha\",\"state_topic\":\"" + updateTopic() +
+                          "\",\"title\":\"ViceHA\",\"release_url\":\"https://github.com/dekiller82/ViceHA/releases/latest\","
+                          "\"entity_picture\":\"https://brands.home-assistant.io/_/mqtt/icon.png\",\"device\":" + dev + "}",
+                      true);
+    if (g_checkDone && g_latest[0])
+        g_client->publish(updateTopic(),
+                          std::string("{\"installed_version\":\"") + kVersion + "\",\"latest_version\":\"" + g_latest + "\"}", true);
+}
+
 std::string g_lastSent;
 uint64_t g_lastPublish = 0;
 bool g_everConnected = false, g_failShown = false;
@@ -534,9 +630,10 @@ void drawDebug(const GameState& live, const GameState& sent) {
     drawRect(x, top, w, h, bg);
     drawRect(x, top, w, 0.045f, accent);
     drawText("ViceHA debug", x + 0.012f, top + 0.010f, 0.024f, 0x0E1116FF, 0);
-    char ver[48];
-    snprintf(ver, sizeof ver, "v%s", kVersion);
-    drawText(ver, x + w - 0.012f, top + 0.014f, 0.016f, 0x0E1116FF, 2);
+    char ver[64];
+    if (newerOut()) snprintf(ver, sizeof ver, "v%s  -  %s is out: run ViceHA Setup", kVersion, g_latest);
+    else snprintf(ver, sizeof ver, "v%s", kVersion);
+    drawText(ver, x + w - 0.012f, top + 0.014f, 0.016f, newerOut() ? 0x7A1E00FF : 0x0E1116FF, 2);
     // MQTT line.
     std::string mq = g_client->connected() ? "MQTT: connected to " + g_cfg.host
                                            : "MQTT: " + std::string(mqtt::statusName(g_client->status())) +
@@ -600,6 +697,7 @@ void setupClient() {
         g_failShown = false;
         g_failingSince = 0;
         publishDiscovery();
+        publishUpdate();
         g_client->publish(statusTopic(), "online", true);
         g_lastSent.clear();  // send the state again
     };
@@ -625,6 +723,8 @@ void scriptMain() {
     log(std::string("version ") + kVersion + (configured ? ", broker " + g_cfg.host + ":" + std::to_string(g_cfg.port) : ", no broker set"));
     if (!configured) notify("no MQTT broker set: run the ViceHA installer, or fill in ViceHA.ini next to ViceHA.asi");
     setupClient();  // with no host it stays idle, and the debug menu still works
+    if (g_cfg.checkUpdates) startCheck();
+    bool checkSeen = false;
     uint64_t nextRead = 0;
     GameState state;
     for (;;) {
@@ -634,6 +734,14 @@ void scriptMain() {
             nextRead = now + uint64_t(g_cfg.updateMs);
         }
         g_client->poll(now);
+        if (!checkSeen && g_checkDone) {
+            checkSeen = true;
+            if (newerOut()) {
+                log(std::string("ViceHA ") + g_latest + " is out (this is " + kVersion + ")");
+                notify(std::string(g_latest) + " is out. Run ViceHA Setup to update.");
+            }
+            publishUpdate();
+        }
         GameState sent = state;
         if (g_dbg.test) {
             sent = g_dbg.fake;

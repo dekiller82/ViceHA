@@ -1,0 +1,746 @@
+blueprint:
+  name: ViceHA - Light effects
+  description: >-
+    All of ViceHA's light effects for GTA VI in one automation: tick the ones
+    you want. Before the first effect starts, your lights are remembered once;
+    when no effect is active any more (or the game closes), they go back to
+    exactly that. When several effects apply, the most important one shows:
+    Wasted, then Police, Low health, Underwater, Driving, Weather, Time of day.
+  domain: automation
+  author: ViceHA
+  source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/lights.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    lights_section:
+      name: Lights
+      icon: mdi:lightbulb-group
+      input:
+        lights:
+          name: Lights
+          description: >-
+            Color lights for the effects. A light group works too: its lights
+            are remembered and put back one by one.
+          selector:
+            entity:
+              multiple: true
+              filter:
+                - domain: light
+    police:
+      name: Police (wanted)
+      icon: mdi:police-badge
+      input:
+        police_on:
+          name: Flash red and blue while you're wanted
+          default: true
+          selector:
+            boolean: {}
+        min_stars:
+          name: Start at this many stars
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 6
+              mode: slider
+        color_a:
+          name: First color
+          default: [255, 0, 0]
+          selector:
+            color_rgb: {}
+        color_b:
+          name: Second color
+          default: [0, 0, 255]
+          selector:
+            color_rgb: {}
+        police_brightness:
+          name: Brightness
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        split:
+          name: Split the lights like a light bar
+          description: Half the lights show the first color while the other half show the second.
+          default: true
+          selector:
+            boolean: {}
+        interval:
+          name: Flash speed at one star
+          description: Seconds per color. 0.6 s or more is safe for most Zigbee and Wi-Fi lights.
+          default: 0.8
+          selector:
+            number:
+              min: 0.3
+              max: 3
+              step: 0.1
+              unit_of_measurement: s
+        speed_up:
+          name: Faster with more stars
+          default: true
+          selector:
+            boolean: {}
+        escaped_flash:
+          name: Flash once when the police lose you
+          default: true
+          selector:
+            boolean: {}
+        escaped_color:
+          name: Color when the police lose you
+          default: [0, 255, 0]
+          selector:
+            color_rgb: {}
+    wasted:
+      name: Wasted
+      icon: mdi:skull
+      collapsed: true
+      input:
+        wasted_on:
+          name: Dark red when you die
+          default: true
+          selector:
+            boolean: {}
+        wasted_color:
+          name: Color
+          default: [150, 0, 0]
+          selector:
+            color_rgb: {}
+        wasted_brightness:
+          name: Brightness
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    low_health:
+      name: Low health
+      icon: mdi:heart-pulse
+      collapsed: true
+      input:
+        low_on:
+          name: Pulse when your health is low
+          default: true
+          selector:
+            boolean: {}
+        threshold:
+          name: Low below
+          default: 35
+          selector:
+            number:
+              min: 5
+              max: 90
+              unit_of_measurement: "%"
+        low_color:
+          name: Color
+          default: [255, 0, 0]
+          selector:
+            color_rgb: {}
+        low_bright:
+          name: Brightest
+          default: 80
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        low_dim:
+          name: Dimmest
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        low_period:
+          name: Seconds per pulse
+          default: 2
+          selector:
+            number:
+              min: 1
+              max: 6
+              step: 0.5
+              unit_of_measurement: s
+    underwater:
+      name: Underwater
+      icon: mdi:waves
+      collapsed: true
+      input:
+        water_on:
+          name: A slow blue-green wave in the water
+          default: false
+          selector:
+            boolean: {}
+        water_a:
+          name: First color
+          default: [0, 90, 255]
+          selector:
+            color_rgb: {}
+        water_b:
+          name: Second color
+          default: [0, 200, 170]
+          selector:
+            color_rgb: {}
+        water_brightness:
+          name: Brightness
+          default: 60
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    driving:
+      name: Driving
+      icon: mdi:speedometer
+      collapsed: true
+      input:
+        speed_on:
+          name: Follow your speed while you drive
+          default: false
+          selector:
+            boolean: {}
+        slow_color:
+          name: Color when standing still
+          default: [0, 90, 255]
+          selector:
+            color_rgb: {}
+        fast_color:
+          name: Color at top speed
+          default: [255, 30, 0]
+          selector:
+            color_rgb: {}
+        top_speed:
+          name: Top speed
+          default: 200
+          selector:
+            number:
+              min: 30
+              max: 400
+              step: 10
+              unit_of_measurement: km/h
+        slow_brightness:
+          name: Brightness when standing still
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        fast_brightness:
+          name: Brightness at top speed
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    weather:
+      name: Weather
+      icon: mdi:weather-lightning-rainy
+      collapsed: true
+      input:
+        weather_on:
+          name: Show the in-game weather
+          default: false
+          selector:
+            boolean: {}
+        lightning:
+          name: Lightning during thunderstorms
+          default: true
+          selector:
+            boolean: {}
+        storm_color:
+          name: Storm color (between flashes)
+          default: [60, 80, 160]
+          selector:
+            color_rgb: {}
+        storm_brightness:
+          name: Storm brightness
+          default: 25
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+        rain_tint:
+          name: Tint the lights while it rains
+          default: true
+          selector:
+            boolean: {}
+        rain_color:
+          name: Rain color
+          default: [80, 120, 200]
+          selector:
+            color_rgb: {}
+        fog_tint:
+          name: Tint the lights in fog
+          default: true
+          selector:
+            boolean: {}
+        fog_color:
+          name: Fog color
+          default: [170, 180, 190]
+          selector:
+            color_rgb: {}
+        tint_brightness:
+          name: Rain and fog brightness
+          default: 40
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    time_of_day:
+      name: Time of day
+      icon: mdi:weather-sunset
+      collapsed: true
+      input:
+        tod_on:
+          name: Follow the in-game sun the rest of the time
+          description: >-
+            Sunrise, bright day, sunset, dim blue night, changing every in-game
+            hour while no other effect shows.
+          default: false
+          selector:
+            boolean: {}
+        tod_brightness:
+          name: Brightness at midday
+          default: 80
+          selector:
+            number:
+              min: 5
+              max: 100
+              unit_of_measurement: "%"
+    sensors:
+      name: Game sensors
+      icon: mdi:gamepad-variant
+      collapsed: true
+      description: >-
+        Already filled in for a standard ViceHA install. Change them only if
+        you changed ViceHA's topic or renamed the entities.
+      input:
+        wanted_sensor:
+          name: Wanted level
+          default: sensor.viceha_wanted_level
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        health_sensor:
+          name: Health
+          default: sensor.viceha_health
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        dead_sensor:
+          name: Wasted
+          default: binary_sensor.viceha_dead
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        water_sensor:
+          name: In water
+          default: binary_sensor.viceha_in_water
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        vehicle_sensor:
+          name: In vehicle
+          default: binary_sensor.viceha_in_vehicle
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        speed_sensor:
+          name: Speed
+          default: sensor.viceha_speed
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        weather_sensor:
+          name: Weather type
+          default: sensor.viceha_weather_kind
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        hour_sensor:
+          name: Game hour
+          default: sensor.viceha_game_hour
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+
+mode: restart
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input wanted_sensor
+    to: ~
+    id: wanted
+  - trigger: state
+    entity_id:
+      - !input health_sensor
+      - !input dead_sensor
+      - !input water_sensor
+      - !input vehicle_sensor
+      - !input weather_sensor
+      - !input hour_sensor
+    to: ~
+    id: other
+
+variables:
+  picked: !input lights
+  lights: >-
+    {{ expand(picked) | selectattr('domain', 'eq', 'light')
+       | map(attribute='entity_id') | unique | list }}
+  wanted_sensor: !input wanted_sensor
+  health_sensor: !input health_sensor
+  dead_sensor: !input dead_sensor
+  water_sensor: !input water_sensor
+  vehicle_sensor: !input vehicle_sensor
+  speed_sensor: !input speed_sensor
+  weather_sensor: !input weather_sensor
+  hour_sensor: !input hour_sensor
+  police_on: !input police_on
+  min_stars: !input min_stars
+  color_a: !input color_a
+  color_b: !input color_b
+  police_brightness: !input police_brightness
+  split: !input split
+  interval: !input interval
+  speed_up: !input speed_up
+  escaped_flash: !input escaped_flash
+  escaped_color: !input escaped_color
+  wasted_on: !input wasted_on
+  wasted_color: !input wasted_color
+  wasted_brightness: !input wasted_brightness
+  low_on: !input low_on
+  threshold: !input threshold
+  low_color: !input low_color
+  low_bright: !input low_bright
+  low_dim: !input low_dim
+  low_period: !input low_period
+  water_on: !input water_on
+  water_a: !input water_a
+  water_b: !input water_b
+  water_brightness: !input water_brightness
+  speed_on: !input speed_on
+  slow_color: !input slow_color
+  fast_color: !input fast_color
+  top_speed: !input top_speed
+  slow_brightness: !input slow_brightness
+  fast_brightness: !input fast_brightness
+  weather_on: !input weather_on
+  lightning: !input lightning
+  storm_color: !input storm_color
+  storm_brightness: !input storm_brightness
+  rain_tint: !input rain_tint
+  rain_color: !input rain_color
+  fog_tint: !input fog_tint
+  fog_color: !input fog_color
+  tint_brightness: !input tint_brightness
+  tod_on: !input tod_on
+  tod_brightness: !input tod_brightness
+
+  running: "{{ states(wanted_sensor) not in ['unavailable', 'unknown'] }}"
+  stars: "{{ states(wanted_sensor) | int(0) }}"
+  health: "{{ states(health_sensor) | int(-1) }}"
+  kind: "{{ states(weather_sensor) }}"
+  hour: "{{ states(hour_sensor) | int(-1) }}"
+  shown_weather: >-
+    {{ (['storm'] if lightning else []) + (['rain'] if rain_tint else []) + (['fog'] if fog_tint else []) }}
+  # The one effect to show now: the most important of the ticked effects that apply.
+  effect: >-
+    {% if not running %}none
+    {% elif wasted_on and is_state(dead_sensor, 'on') %}wasted
+    {% elif police_on and stars >= min_stars %}police
+    {% elif low_on and 0 < health < threshold %}low_health
+    {% elif water_on and is_state(water_sensor, 'on') %}underwater
+    {% elif speed_on and is_state(vehicle_sensor, 'on') %}driving
+    {% elif weather_on and kind in shown_weather %}weather
+    {% elif tod_on and 0 <= hour <= 23 %}time_of_day
+    {% else %}none{% endif %}
+  # The snapshot of the lights from before the first effect. While it exists, the lights are "ours" and must go back
+  # to it once no effect applies; it is deleted after that. (HA forgets it when it restarts.)
+  scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
+  scene_entity: "scene.{{ scene_name }}"
+  holding: "{{ states.scene | selectattr('entity_id', 'eq', scene_entity) | list | count > 0 }}"
+  # The police just lost you (not: the game closed, or you died).
+  lost_police: >-
+    {{ police_on and escaped_flash and trigger.id == 'wanted' and trigger.from_state is not none
+       and (trigger.from_state.state | int(0)) >= min_stars and trigger.to_state.state | int(-1) == 0
+       and effect != 'wasted' }}
+  group_a: "{{ lights[::2] if lights | count > 1 else lights }}"
+  group_b: "{{ lights[1::2] if lights | count > 1 else [] }}"
+  # Colour and share of the midday brightness for each hour, 0 to 23.
+  palette: >-
+    {{ [
+      [[40, 60, 160], 0.15], [[40, 60, 160], 0.15], [[40, 60, 160], 0.15],
+      [[40, 60, 160], 0.15], [[50, 60, 160], 0.15], [[100, 70, 150], 0.25],
+      [[255, 120, 60], 0.45], [[255, 170, 100], 0.7], [[255, 220, 180], 0.9],
+      [[255, 230, 200], 1.0], [[255, 235, 210], 1.0], [[255, 240, 220], 1.0],
+      [[255, 240, 220], 1.0], [[255, 240, 220], 1.0], [[255, 235, 210], 1.0],
+      [[255, 230, 200], 1.0], [[255, 215, 170], 0.95], [[255, 190, 120], 0.85],
+      [[255, 140, 70], 0.7], [[240, 90, 90], 0.5], [[150, 80, 170], 0.35],
+      [[70, 70, 170], 0.22], [[50, 65, 165], 0.18], [[40, 60, 160], 0.15]
+    ] }}
+
+actions:
+  - alias: "First effect: remember the lights as they are now"
+    if:
+      - condition: template
+        value_template: "{{ effect != 'none' and not holding and lights | count > 0 }}"
+    then:
+      - action: scene.create
+        data:
+          scene_id: "{{ scene_name }}"
+          snapshot_entities: "{{ lights }}"
+  - alias: "The police lost you: one flash"
+    if:
+      - condition: template
+        value_template: "{{ lost_police }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights }}"
+        data:
+          rgb_color: "{{ escaped_color }}"
+          brightness_pct: "{{ police_brightness }}"
+          transition: 0
+      - delay:
+          milliseconds: 1500
+  - choose:
+      - alias: "No effect: back to how the lights were before the first one"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'none' }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ holding }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: "{{ scene_entity }}"
+                data:
+                  transition: 1
+                continue_on_error: true
+              - action: scene.delete
+                target:
+                  entity_id: "{{ scene_entity }}"
+                continue_on_error: true
+
+      - alias: Wasted
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'wasted' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              rgb_color: "{{ wasted_color }}"
+              brightness_pct: "{{ wasted_brightness }}"
+              transition: 1.5
+
+      - alias: "Police: flash until something changes (a change restarts this)"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'police' }}"
+        sequence:
+          - variables:
+              step_ms: >-
+                {% set s = interval / (1 + 0.25 * (stars - 1)) if speed_up and stars > 1 else interval %}
+                {{ ([s, 0.3] | max * 1000) | int }}
+              a: "{{ group_a if split else lights }}"
+              b: "{{ group_b if split else [] }}"
+          - repeat:
+              while:
+                - condition: template
+                  value_template: "{{ states(wanted_sensor) | int(0) >= min_stars }}"
+              sequence:
+                - repeat:
+                    for_each: "{{ [[a, color_a], [b, color_b]] if b | count > 0 else [[a, color_a]] }}"
+                    sequence:
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ repeat.item[0] }}"
+                        data:
+                          rgb_color: "{{ repeat.item[1] }}"
+                          brightness_pct: "{{ police_brightness }}"
+                          transition: 0
+                - delay:
+                    milliseconds: "{{ step_ms }}"
+                - repeat:
+                    for_each: "{{ [[a, color_b], [b, color_a]] if b | count > 0 else [[a, color_b]] }}"
+                    sequence:
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ repeat.item[0] }}"
+                        data:
+                          rgb_color: "{{ repeat.item[1] }}"
+                          brightness_pct: "{{ police_brightness }}"
+                          transition: 0
+                - delay:
+                    milliseconds: "{{ step_ms }}"
+
+      - alias: "Low health: pulse"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'low_health' }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: template
+                  value_template: "{{ 0 < states(health_sensor) | int(-1) < threshold }}"
+              sequence:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: "{{ low_color }}"
+                    brightness_pct: "{{ low_bright }}"
+                    transition: "{{ low_period / 2 }}"
+                - delay:
+                    milliseconds: "{{ (low_period * 500) | int }}"
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: "{{ low_color }}"
+                    brightness_pct: "{{ low_dim }}"
+                    transition: "{{ low_period / 2 }}"
+                - delay:
+                    milliseconds: "{{ (low_period * 500) | int }}"
+
+      - alias: "Underwater: a slow wave"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'underwater' }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: state
+                  entity_id: !input water_sensor
+                  state: "on"
+              sequence:
+                - repeat:
+                    for_each: "{{ [[group_a, water_a], [group_b, water_b]] if group_b | count > 0 else [[group_a, water_a]] }}"
+                    sequence:
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ repeat.item[0] }}"
+                        data:
+                          rgb_color: "{{ repeat.item[1] }}"
+                          brightness_pct: "{{ water_brightness }}"
+                          transition: 3
+                - delay:
+                    seconds: 3
+                - repeat:
+                    for_each: "{{ [[group_a, water_b], [group_b, water_a]] if group_b | count > 0 else [[group_a, water_b]] }}"
+                    sequence:
+                      - action: light.turn_on
+                        target:
+                          entity_id: "{{ repeat.item[0] }}"
+                        data:
+                          rgb_color: "{{ repeat.item[1] }}"
+                          brightness_pct: "{{ water_brightness }}"
+                          transition: 3
+                - delay:
+                    seconds: 3
+
+      - alias: "Driving: follow the speed"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'driving' }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: state
+                  entity_id: !input vehicle_sensor
+                  state: "on"
+              sequence:
+                - variables:
+                    t: "{{ [[states(speed_sensor) | float(0) / top_speed, 0] | max, 1] | min }}"
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: >-
+                      {{ [ (slow_color[0] + (fast_color[0] - slow_color[0]) * t) | round(0) | int,
+                           (slow_color[1] + (fast_color[1] - slow_color[1]) * t) | round(0) | int,
+                           (slow_color[2] + (fast_color[2] - slow_color[2]) * t) | round(0) | int ] }}
+                    brightness_pct: "{{ (slow_brightness + (fast_brightness - slow_brightness) * t) | round(0) | int }}"
+                    transition: 1
+                - delay:
+                    seconds: 1
+
+      - alias: "Weather: lightning, or a rain or fog tint"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'weather' }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ kind == 'storm' }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lights }}"
+                data:
+                  rgb_color: "{{ storm_color }}"
+                  brightness_pct: "{{ storm_brightness }}"
+                  transition: 3
+              - repeat:
+                  while:
+                    - condition: template
+                      value_template: "{{ states(weather_sensor) == 'storm' }}"
+                  sequence:
+                    - delay:
+                        seconds: "{{ range(4, 16) | random }}"
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        rgb_color: [255, 255, 255]
+                        brightness_pct: 100
+                        transition: 0
+                    - delay:
+                        milliseconds: 120
+                    - action: light.turn_on
+                      target:
+                        entity_id: "{{ lights }}"
+                      data:
+                        rgb_color: "{{ storm_color }}"
+                        brightness_pct: "{{ storm_brightness }}"
+                        transition: 0.5
+            else:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lights }}"
+                data:
+                  rgb_color: "{{ rain_color if kind == 'rain' else fog_color }}"
+                  brightness_pct: "{{ tint_brightness }}"
+                  transition: 5
+
+      - alias: "Time of day"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'time_of_day' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              rgb_color: "{{ palette[hour][0] }}"
+              brightness_pct: "{{ [1, (tod_brightness * palette[hour][1]) | round(0) | int] | max }}"
+              transition: 10

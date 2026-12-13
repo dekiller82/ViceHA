@@ -18,7 +18,7 @@ where cl >nul 2>&1 || (echo cl.exe is still not available. & goto fail)
 :have_cl
 if not exist build mkdir build
 lib /nologo /machine:x64 /def:sdk\vicehook\ViceHook.def /out:build\ViceHook.lib >nul || goto fail
-cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /D_WIN32_WINNT=0x0A00 /Isdk\vicehook\inc /Isrc src\viceha.cpp src\mqtt.cpp /Fo:build\ /Fe:build\ViceHA.asi /link /NOLOGO /LIBPATH:build ViceHook.lib ws2_32.lib user32.lib
+cl /nologo /std:c++17 /O2 /EHsc /MT /LD /utf-8 /W3 /D_CRT_SECURE_NO_WARNINGS /D_WIN32_WINNT=0x0A00 /Isdk\vicehook\inc /Isrc src\viceha.cpp src\mqtt.cpp /Fo:build\ /Fe:build\ViceHA.asi /link /NOLOGO /LIBPATH:build ViceHook.lib ws2_32.lib user32.lib winhttp.lib
 if errorlevel 1 goto fail
 del build\*.obj build\ViceHA.exp build\ViceHA.lib 2>nul
 echo Built build\ViceHA.asi

@@ -1,9 +1,9 @@
 # Test MQTT broker on 127.0.0.1:18830: answers CONNECT and SUBSCRIBE, prints and checks every PUBLISH.
-import socket, json, sys
+import socket, json, sys, time
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", 18830)); s.listen(1)
 s.settimeout(30)
-c, _ = s.accept(); c.settimeout(10)
-buf = b""; bad = 0; n = 0
+c, _ = s.accept(); t0 = time.time(); c.settimeout(60)  # more than a keep-alive: a missing ping shows as a drop, not a timeout
+buf = b""; bad = 0; n = 0; pings = 0
 def rd():
     global buf
     while True:
@@ -20,7 +20,7 @@ def rd():
 while True:
     try: p = rd()
     except socket.timeout: break
-    if p is None: print("closed"); break
+    if p is None: print("closed by ViceHA after %d s" % (time.time() - t0)); break
     t, body = p
     k = t >> 4
     if k == 1:
@@ -35,7 +35,8 @@ while True:
             try: json.loads(pl)
             except Exception as e: ok = False; bad += 1; print("BAD JSON", topic, e)
         if "/config" in topic and n > 3 and "wanted_level" not in topic: continue
+        if n > 60 and "/state" in topic: continue  # long runs: don't print every update
         print("PUBLISH retain=%d %s %s" % (t & 1, topic, pl[:400]))
-    elif k == 12: c.send(b"\xd0\x00")
+    elif k == 12: pings += 1; print("PINGREQ at %d s (publishes so far: %d)" % (time.time() - t0, n)); c.send(b"\xd0\x00")
     elif k == 14: print("DISCONNECT"); break
-print("publishes:", n, "bad json:", bad)
+print("publishes:", n, "bad json:", bad, "pings:", pings, "connected for %d s" % (time.time() - t0))

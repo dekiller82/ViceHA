@@ -21,6 +21,7 @@ pub struct Settings {
     pub update_ms: u32,
     pub experimental: bool,
     pub notifications: bool,
+    pub check_updates: bool,
     pub debug_key: u8, // 1..=12
 }
 
@@ -37,6 +38,7 @@ impl Default for Settings {
             update_ms: 100,
             experimental: false,
             notifications: true,
+            check_updates: true,
             debug_key: 8,
         }
     }
@@ -69,6 +71,7 @@ pub fn read_settings(mods: &Path) -> Option<Settings> {
             ("game", "update_ms") => s.update_ms = v.parse().unwrap_or(100),
             ("game", "experimental") => s.experimental = v == "1",
             ("game", "notifications") => s.notifications = v != "0",
+            ("game", "check_updates") => s.check_updates = v != "0",
             ("game", "debug_key") => {
                 s.debug_key = v.trim_start_matches(['F', 'f']).parse().ok().filter(|n| (1..=12).contains(n)).unwrap_or(8)
             }
@@ -88,6 +91,7 @@ fn ini_text(s: &Settings) -> String {
          [game]\r\n; How often the game is read, in milliseconds (50 to 2000).\r\nupdate_ms={}\r\n\
          ; 1: also the siren and on-a-bike values (less well known game functions).\r\nexperimental={}\r\n\
          ; 0: no messages in the corner of the screen.\r\nnotifications={}\r\n\
+         ; 1: once per game start, ask GitHub whether a newer ViceHA is out. Nothing is downloaded.\r\ncheck_updates={}\r\n\
          ; The key that opens the debug menu.\r\ndebug_key=F{}\r\n",
         one_line(&s.host),
         s.port,
@@ -99,6 +103,7 @@ fn ini_text(s: &Settings) -> String {
         s.update_ms.clamp(50, 2000),
         s.experimental as u8,
         s.notifications as u8,
+        s.check_updates as u8,
         s.debug_key
     )
 }
@@ -207,13 +212,28 @@ pub fn uninstall(mods: &Path, vicehook_too: bool) -> Result<Vec<String>, String>
 
 pub struct Status {
     pub viceha: Option<bool>, // Some(true): this version, Some(false): another version
+    /// The installed ViceHA's version, when it says (0.3.1 and newer do).
+    pub viceha_version: Option<String>,
     pub vicehook: Option<bool>,
     pub ini: bool,
 }
 
 pub fn status(mods: &Path) -> Status {
-    let same = |name: &str, bytes: &[u8]| std::fs::read(mods.join(name)).ok().map(|b| b == bytes);
-    Status { viceha: same("ViceHA.asi", VICEHA_ASI), vicehook: same("ViceHook.dll", VICEHOOK_DLL), ini: mods.join("ViceHA.ini").is_file() }
+    let asi = std::fs::read(mods.join("ViceHA.asi")).ok();
+    Status {
+        viceha: asi.as_ref().map(|b| b == VICEHA_ASI),
+        viceha_version: asi.as_deref().and_then(version_in),
+        vicehook: std::fs::read(mods.join("ViceHook.dll")).ok().map(|b| b == VICEHOOK_DLL),
+        ini: mods.join("ViceHA.ini").is_file(),
+    }
+}
+
+/// The version ViceHA.asi carries as "ViceHA-version:x.y.z".
+pub fn version_in(asi: &[u8]) -> Option<String> {
+    const MARK: &[u8] = b"ViceHA-version:";
+    let at = asi.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
+    let v: String = asi[at..].iter().take(20).take_while(|b| b.is_ascii_digit() || **b == b'.').map(|b| *b as char).collect();
+    (v.matches('.').count() == 2).then_some(v)
 }
 
 #[cfg(test)]
@@ -247,6 +267,7 @@ mod tests {
         assert_eq!(read_settings(&mods).unwrap().port, 1884);
         let st = status(&mods);
         assert_eq!((st.viceha, st.vicehook, st.ini), (Some(true), Some(true), true));
+        assert_eq!(st.viceha_version.as_deref(), Some(env!("CARGO_PKG_VERSION")), "the plugin says its version");
         // Uninstall moves ViceHA out, ViceHook stays.
         std::thread::sleep(std::time::Duration::from_millis(1100)); // a new backup folder name
         uninstall(&mods, false).unwrap();
