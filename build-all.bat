@@ -44,8 +44,10 @@ rem 3. The installer.
 where cargo >nul 2>&1 || (echo Rust is needed for ViceHA Setup: rustup.rs & goto fail)
 cargo build --release --manifest-path installer\Cargo.toml || goto fail
 for /f tokens^=2^ delims^=^" %%V in ('findstr /C:"kVersion = " "%~dp0src\viceha.cpp"') do set "VER=%%V"
-copy /y installer\target\release\viceha-setup.exe "release\ViceHA-Setup-%VER%.exe" >nul || goto fail
-echo Built release\ViceHA-Setup-%VER%.exe
+rem A fixed name, so github.com/.../releases/latest/download/ViceHA-Setup.exe always works and Setup can update itself.
+copy /y installer\target\release\viceha-setup.exe release\ViceHA-Setup.exe >nul || goto fail
+powershell -NoProfile -Command "$h=(Get-FileHash -Algorithm SHA256 release\ViceHA-Setup.exe).Hash.ToLower(); [IO.File]::WriteAllText('release\ViceHA-Setup.exe.sha256', $h + '  ViceHA-Setup.exe' + [char]10)" || goto fail
+echo Built release\ViceHA-Setup.exe (ViceHA %VER%)
 goto done
 :fail
 echo Build stopped.

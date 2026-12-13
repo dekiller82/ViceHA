@@ -4,6 +4,7 @@
 mod detect;
 mod install;
 mod mqtt;
+mod update;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Vec2};
 use std::path::PathBuf;
@@ -48,6 +49,14 @@ struct Search {
     done: bool,
 }
 
+enum Upd {
+    Checking,
+    Latest,
+    Available(update::Release),
+    Downloading(String),
+    Failed(String),
+}
+
 enum Outcome {
     Good(String),
     Bad(String),
@@ -68,6 +77,10 @@ struct App {
     outcome: Option<Outcome>,
     running: Vec<String>,
     running_checked: Option<Instant>,
+    device: Arc<Mutex<Option<Result<String, String>>>>,
+    adding_device: bool,
+    upd: Arc<Mutex<Upd>>,
+    just_updated: bool,
 }
 
 impl App {
@@ -88,7 +101,13 @@ impl App {
             outcome: None,
             running: Vec::new(),
             running_checked: None,
+            device: Arc::default(),
+            adding_device: false,
+            upd: Arc::new(Mutex::new(Upd::Checking)),
+            just_updated: std::env::args().any(|a| a == "--updated"),
         };
+        update::clean_old();
+        app.check_update(&cc.egui_ctx);
         // For the README's screenshots: VICEHA_SETUP_PAGE=1..4 opens on that page.
         if let Ok(n) = std::env::var("VICEHA_SETUP_PAGE") {
             app.page = match n.trim() {
@@ -105,11 +124,151 @@ impl App {
                 app.pick(p);
             }
         }
+        if std::env::var_os("VICEHA_SETUP_PAGE").is_some() {
+            // Screenshots for the README: never show anyone's own login.
+            app.settings = install::Settings::default();
+        }
+        if app.just_updated && app.found.is_some() {
+            app.page = Page::Install;
+        }
         app
     }
 
+    fn check_update(&mut self, ctx: &egui::Context) {
+        *self.upd.lock().unwrap() = Upd::Checking;
+        let (out, ctx) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = match update::check(VERSION) {
+                Ok(Some(rel)) => Upd::Available(rel),
+                Ok(None) => Upd::Latest,
+                Err(e) => Upd::Failed(e),
+            };
+            *out.lock().unwrap() = r;
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_update(&mut self, rel: update::Release, ctx: &egui::Context) {
+        *self.upd.lock().unwrap() = Upd::Downloading(rel.version.clone());
+        let (out, ctx) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            // On success apply() starts the new version and ends this one.
+            if let Err(e) = update::apply(&rel) {
+                *out.lock().unwrap() = Upd::Failed(e);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    fn start_add_device(&mut self, ctx: &egui::Context) {
+        self.adding_device = true;
+        *self.device.lock().unwrap() = None;
+        let (st, out, ctx) = (self.settings.clone(), self.device.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            *out.lock().unwrap() = Some(mqtt::add_device(&st, VERSION));
+            ctx.request_repaint();
+        });
+    }
+
+    /// The "add the device without the game" card, on the Home Assistant and Effects pages.
+    fn device_card(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if self.adding_device && self.device.lock().unwrap().is_some() {
+            self.adding_device = false;
+        }
+        card(ui, |ui| {
+            ui.label(RichText::new("Add the GTA VI device to Home Assistant now").strong());
+            ui.label(
+                RichText::new(
+                    "So you can set up effects before you play. Otherwise the device appears the first time the game runs \
+                     (and stays after that).",
+                )
+                .color(DIM),
+            );
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!self.adding_device, egui::Button::new("Add the device")).clicked() {
+                    self.start_add_device(ctx);
+                }
+                if self.adding_device {
+                    ui.spinner();
+                }
+            });
+            match &*self.device.lock().unwrap() {
+                Some(Ok(m)) => {
+                    ui.label(RichText::new(m).color(GOOD));
+                }
+                Some(Err(m)) => {
+                    ui.label(RichText::new(m).color(BAD));
+                }
+                None => {}
+            }
+        });
+    }
+
+    /// The update banner at the top of every page, when there's something to say.
+    fn update_banner(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let state = match &*self.upd.lock().unwrap() {
+            Upd::Available(r) => Some(Ok(r.clone())),
+            Upd::Downloading(v) => Some(Err((true, format!("Downloading ViceHA {v}...")))),
+            Upd::Failed(e) if !e.starts_with("Couldn't reach") && !e.starts_with("No release") => {
+                Some(Err((false, format!("Update: {e}"))))
+            }
+            _ => None,
+        };
+        let just = self.just_updated;
+        if state.is_none() && !just {
+            return;
+        }
+        egui::Frame::new()
+            .fill(ACCENT.gamma_multiply(0.14))
+            .stroke(Stroke::new(1.0, ACCENT.gamma_multiply(0.5)))
+            .corner_radius(CornerRadius::same(10))
+            .inner_margin(Margin::symmetric(16, 10))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if just {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Setup is updated to {VERSION}. Click Install on the Install page to update ViceHA in your game too."
+                            ))
+                            .color(TEXT),
+                        );
+                        if ui.small_button("OK").clicked() {
+                            self.just_updated = false;
+                        }
+                    });
+                }
+                match state {
+                    Some(Ok(r)) => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(format!("ViceHA {} is out (you have {VERSION}).", r.version)).strong());
+                            if primary(ui, "Update now", true) {
+                                self.start_update(r.clone(), ctx);
+                            }
+                            if !r.page.is_empty() && ui.button("What's new").clicked() {
+                                open_url(&r.page);
+                            }
+                        });
+                    }
+                    Some(Err((busy, m))) => {
+                        ui.horizontal(|ui| {
+                            if busy {
+                                ui.spinner();
+                            }
+                            ui.label(RichText::new(m).color(if busy { TEXT } else { WARN }));
+                            if !busy && ui.button("Release page").clicked() {
+                                open_url(&format!("{REPO}/releases/latest"));
+                            }
+                        });
+                    }
+                    None => {}
+                }
+            });
+        ui.add_space(10.0);
+    }
+
     fn pick(&mut self, p: PathBuf) {
-        self.path = p.display().to_string();
+        self.path = shown(&p);
         self.found = detect::inspect(&p);
         self.outcome = None;
         if let Some(f) = &self.found {
@@ -221,6 +380,18 @@ fn heading(ui: &mut egui::Ui, title: &str, sub: &str) {
     ui.add_space(6.0);
 }
 
+/// A path for the window. In screenshot mode (VICEHA_SETUP_PAGE) the user's own folder is hidden behind %LOCALAPPDATA%.
+fn shown(p: &std::path::Path) -> String {
+    let s = p.display().to_string();
+    if std::env::var_os("VICEHA_SETUP_PAGE").is_none() {
+        return s;
+    }
+    match std::env::var("LOCALAPPDATA") {
+        Ok(l) if !l.is_empty() && s.to_lowercase().starts_with(&l.to_lowercase()) => format!("%LOCALAPPDATA%{}", &s[l.len()..]),
+        _ => s,
+    }
+}
+
 fn open_url(url: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
@@ -253,11 +424,14 @@ impl eframe::App for App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 18 }))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.page {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    self.update_banner(ui, &ctx);
+                    match self.page {
                     Page::Game => self.page_game(ui, &ctx),
                     Page::Home => self.page_home(ui, &ctx),
                     Page::Install => self.page_install(ui),
-                    Page::Effects => self.page_effects(ui),
+                    Page::Effects => self.page_effects(ui, &ctx),
+                    }
                 });
             });
     }
@@ -321,7 +495,18 @@ impl App {
             ui.add_space(4.0);
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.label(RichText::new(format!("Setup {VERSION}  ·  ViceHook {}", install::VICEHOOK_VERSION)).small().color(DIM));
+            ui.label(RichText::new(format!("ViceHA {VERSION}  ·  ViceHook {}", install::VICEHOOK_VERSION)).small().color(DIM));
+            let (checking, latest) = match &*self.upd.lock().unwrap() {
+                Upd::Checking | Upd::Downloading(_) => (true, false),
+                Upd::Latest => (false, true),
+                _ => (false, false),
+            };
+            if checking {
+                ui.label(RichText::new("Checking for updates...").small().color(DIM));
+            } else if ui.link(RichText::new(if latest { "Up to date: check again" } else { "Check for updates" }).small()).clicked() {
+                let ctx = ui.ctx().clone();
+                self.check_update(&ctx);
+            }
             if ui.link(RichText::new("ViceHA on GitHub").small()).clicked() {
                 open_url(REPO);
             }
@@ -371,7 +556,7 @@ impl App {
             if !results.is_empty() {
                 ui.label(RichText::new("Found:").color(DIM));
                 for f in results {
-                    let txt = format!("{}   {}", f.kind.name(), f.exe.display());
+                    let txt = format!("{}   {}", f.kind.name(), shown(&f.exe));
                     if ui.selectable_label(self.found.as_ref().is_some_and(|x| x.exe == f.exe), txt).clicked() {
                         self.pick(f.exe.clone());
                     }
@@ -387,11 +572,11 @@ impl App {
                 });
                 egui::Grid::new("found").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
                     ui.label(RichText::new("Program").color(DIM));
-                    ui.label(f.exe.display().to_string());
+                    ui.label(shown(&f.exe));
                     ui.end_row();
                     ui.label(RichText::new("Mods folder").color(DIM));
                     ui.horizontal(|ui| {
-                        ui.label(f.mods.display().to_string());
+                        ui.label(shown(&f.mods));
                         if !f.mods.is_dir() {
                             chip(ui, DIM, "made when you install");
                         }
@@ -506,6 +691,8 @@ impl App {
                 });
             });
         });
+        ui.add_space(8.0);
+        self.device_card(ui, ctx);
         let tested = matches!(&*self.test.lock().unwrap(), Some(Ok(_)));
         ui.horizontal(|ui| {
             self.next(ui, Page::Install, true);
@@ -528,7 +715,7 @@ impl App {
         };
         let st = install::status(&f.mods);
         card(ui, |ui| {
-            ui.label(RichText::new(format!("Into  {}", f.mods.display())).color(DIM));
+            ui.label(RichText::new(format!("Into  {}", shown(&f.mods))).color(DIM));
             egui::Grid::new("what").num_columns(3).spacing([16.0, 10.0]).show(ui, |ui| {
                 ui.label(RichText::new("ViceHook.dll").strong());
                 match st.vicehook {
@@ -621,8 +808,8 @@ impl App {
         self.next(ui, Page::Effects, true);
     }
 
-    fn page_effects(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Effects", "A GTA VI device appears in Home Assistant once the game runs. Add an effect, pick your lights, done.");
+    fn page_effects(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        heading(ui, "Effects", "Pick an effect, choose your GTA VI sensor and your lights in Home Assistant, done.");
         ui.label(
             RichText::new(
                 "Every light effect puts your lights back afterwards. Effects that can run at the same time \
@@ -631,6 +818,8 @@ impl App {
             .small()
             .color(DIM),
         );
+        self.device_card(ui, ctx);
+        ui.add_space(4.0);
         let effects = [
             ("Police lights", "Red and blue while you're wanted, faster with more stars. A green flash when you lose them.", "wanted_lights.yaml"),
             ("Low health", "A slow red pulse when your health drops.", "low_health.yaml"),

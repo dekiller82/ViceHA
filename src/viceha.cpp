@@ -21,7 +21,7 @@
 
 namespace {
 
-constexpr const char* kVersion = "0.2.0";
+constexpr const char* kVersion = "0.3.0";
 
 // ---- settings (ViceHA.ini beside ViceHA.asi) ------------------------------------------------------------------
 struct Config {

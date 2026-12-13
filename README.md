@@ -29,12 +29,15 @@ The device shows as unavailable while the game isn't running.
 
 You need an **MQTT broker** that Home Assistant uses: Settings > Apps > Mosquitto broker, then the **MQTT** integration.
 
-1. Download **ViceHA-Setup.exe** from [Releases](https://github.com/dekiller82/ViceHA/releases) and run it.
+1. Download **[ViceHA-Setup.exe](https://github.com/dekiller82/ViceHA/releases/latest/download/ViceHA-Setup.exe)**
+   and run it. Nothing to unpack: it's one file.
 2. **Game:** it finds VODKA by itself; otherwise click **Find it for me** or **Browse...** and pick your emulator's
    folder. It works out the mods folder.
 3. **Home Assistant:** fill in your Home Assistant's address and a user name and password, then click
    **Test connection**.
    - Best is a Home Assistant user just for this: Settings > People > Users > Add user.
+   - **Add the device** puts the GTA VI device and its entities in Home Assistant right away, without the game, so you
+     can set up effects before you play. (Without it, the device appears the first time the game runs, and stays.)
 4. **Install:** puts `ViceHook.dll` (if you don't have one yet), `ViceHA.asi` and `ViceHA.ini` in the mods folder.
    - A file it replaces is moved to `mods\ViceHA-backup\<time>\`, never deleted. **Uninstall** works the same way.
    - If Kerosene or another mod already put a ViceHook there, yours is kept unless you tick "replace".
@@ -46,12 +49,18 @@ You need an **MQTT broker** that Home Assistant uses: Settings > Apps > Mosquitt
 | ![Game](docs/setup-1.png) | ![Home Assistant](docs/setup-2.png) |
 | ![Install](docs/setup-3.png) | ![Effects](docs/setup-4.png) |
 
-<details><summary>Installing by hand</summary>
+### Updates
 
-Copy `ViceHA.asi` from the release zip into the mods folder next to `ViceHook.dll` (VODKA: the `mods` folder beside
-`vodka.exe`; larp: the `mods` folder in larp's folder). Start the game once: a `ViceHA.ini` appears. Fill in `host`,
-`username` and `password`, then press **Insert** in game (ViceHook's reload key).
-</details>
+Setup checks GitHub for a new release when it starts (it only asks GitHub's API for the latest release; nothing about
+you is sent). When there is one, click **Update now**: Setup downloads the new version from the release, checks its
+SHA-256 checksum, replaces itself and restarts. Then click **Install** to update ViceHA in your game.
+
+### Without the exe
+
+Rather not run an installer? Download `ViceHA-<version>.zip` from
+[the latest release](https://github.com/dekiller82/ViceHA/releases/latest). It has a `mods` folder ready to copy
+(ViceHA, ViceHook and a `ViceHA.ini` to fill in), the blueprints, and step-by-step instructions in
+[INSTALL.txt](INSTALL.md).
 
 ## Debug menu: test without playing
 
@@ -142,8 +151,11 @@ ViceHA writes its lines to `ViceHook.log` (next to `ViceHook.dll`); search it fo
 
 - `build.bat`: only `ViceHA.asi`. Needs Visual Studio 2022 or newer with "Desktop development with C++". Nothing is
   downloaded: the ViceHook SDK headers are in `sdk/vicehook`.
-- `build-all.bat`: everything for a release, into `release\`: the zip and `ViceHA-Setup-<version>.exe`. It also needs
-  Git and Rust. It builds `ViceHook.dll` from ViceHook's own source, pinned to v0.9.0 (commit c4f3532), so Setup
+- `build-all.bat`: everything for a release, into `release\`: the zip, `ViceHA-Setup.exe` and its `.sha256`. It also
+  needs Git and Rust.
+- `publish.bat`: runs `build-all.bat` and publishes GitHub release `v<version>` with those files (needs the GitHub CLI).
+  The version is `kVersion` in `src/viceha.cpp` and must match `installer/Cargo.toml`; the release text is
+  `docs/release-notes/<version>.md`. It builds `ViceHook.dll` from ViceHook's own source, pinned to v0.9.0 (commit c4f3532), so Setup
   only carries files built from source.
 
 The installer is in `installer/` (Rust, egui); `cargo test` there tests install, update, backup and uninstall in a temp

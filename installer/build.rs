@@ -17,4 +17,18 @@ fn main() {
     println!("cargo:rustc-env=VICEHA_ASI={}", asi.display());
     println!("cargo:rustc-env=VICEHOOK_DLL={}", dll.display());
     println!("cargo:rustc-env=VICEHOOK_VERSION={}", ver.trim());
+    // One version for everything: the plugin's kVersion, this crate's version and the release tag (vX.Y.Z).
+    let cpp_path = root.join("src").join("viceha.cpp");
+    let cpp = std::fs::read_to_string(&cpp_path).expect("src/viceha.cpp");
+    let plugin = cpp
+        .lines()
+        .find(|l| l.contains("kVersion = \""))
+        .and_then(|l| l.split('"').nth(1))
+        .expect("kVersion in src/viceha.cpp")
+        .to_string();
+    let crate_ver = std::env::var("CARGO_PKG_VERSION").unwrap();
+    if plugin != crate_ver {
+        panic!("version mismatch: src/viceha.cpp says {plugin}, installer/Cargo.toml says {crate_ver}. Make them the same.");
+    }
+    println!("cargo:rerun-if-changed={}", cpp_path.display());
 }
