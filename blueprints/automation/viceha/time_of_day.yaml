@@ -4,6 +4,8 @@ blueprint:
     Your lights follow the sun in GTA VI (ViceHA plugin): warm sunrise, bright
     day, orange and pink sunset, dim blue night. They change every in-game
     hour, and go back as they were when the game closes.
+
+    Blueprint version 2.
   domain: automation
   author: ViceHA
   source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/time_of_day.yaml
@@ -75,7 +77,7 @@ variables:
   transition: !input transition
   restore: !input restore
   hour: "{{ states(hour_sensor) | int(-1) }}"
-  before: "{{ trigger.from_state.state if trigger.from_state is not none else 'unknown' }}"
+  before: "{{ trigger.from_state.state if trigger.from_state is defined and trigger.from_state is not none else 'unknown' }}"
   # Colour and share of the midday brightness for each hour, 0 to 23.
   palette: >-
     {{ [
@@ -91,11 +93,26 @@ variables:
   scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
 
 triggers:
+  # ViceHA asks once per game start which blueprints (and versions) are in use, to say in game when one has an
+  # update. Only this blueprint's name and version are sent back.
+  - trigger: mqtt
+    topic: viceha/blueprints/hello
+    id: viceha_hello
   - trigger: state
     entity_id: !input hour_sensor
     to: ~
 
 actions:
+  - if:
+      - condition: trigger
+        id: viceha_hello
+    then:
+      - action: mqtt.publish
+        continue_on_error: true
+        data:
+          topic: viceha/blueprints/version
+          payload: '{"blueprint": "time_of_day", "version": 2}'
+      - stop: Told ViceHA this blueprint's version
   - if:
       - condition: template
         value_template: "{{ 0 <= hour <= 23 }}"

@@ -1,5 +1,5 @@
 // A small MQTT 3.1.1 client that never blocks: everything is done in poll(), called from the game's script fiber
-// a few times a second. QoS 0 publishes, one subscription, a last will, keep-alive pings and reconnecting with a
+// a few times a second. QoS 0 publishes, a few subscriptions, a last will, keep-alive pings and reconnecting with a
 // growing pause. The only thread is a short one that looks up a host name (see Resolver in mqtt.cpp).
 #pragma once
 #include <winsock2.h>
@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace mqtt {
 
@@ -30,8 +31,12 @@ public:
     void poll(uint64_t now);
     // Queued; sent from poll(). Dropped (false) when not connected.
     bool publish(const std::string& topic, const std::string& payload, bool retain);
-    // Asked again after every (re)connect.
-    void subscribe(const std::string& topic) { subTopic_ = topic; }
+    // Added to the topics asked for, again after every (re)connect.
+    void subscribe(const std::string& topic) {
+        for (const auto& t : subTopics_)
+            if (t == topic) return;
+        subTopics_.push_back(topic);
+    }
     // Ends the session without the last will: publish an "offline" first if wanted.
     void disconnect();
     // Drops the connection and starts again now (the debug menu's Reconnect).
@@ -58,7 +63,7 @@ private:
     Status status_ = Status::Idle;
     SOCKET sock_ = INVALID_SOCKET;
     std::string out_, in_;
-    std::string subTopic_;
+    std::vector<std::string> subTopics_;
     std::string error_;
     uint64_t nextAttempt_ = 0, lastSent_ = 0, lastHeard_ = 0, lastPing_ = 0, stateSince_ = 0;
     uint32_t backoffMs_ = 2000;

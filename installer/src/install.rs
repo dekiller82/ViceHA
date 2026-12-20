@@ -1,4 +1,4 @@
-//! Putting ViceHook, ViceHA.asi and ViceHA.ini in the mods folder, and taking them out again.
+//! Putting ViceHook, ViceHA.asi, ViceHA.manifest.ini and ViceHA.ini in the mods folder, and taking them out again.
 //! Nothing is ever deleted: a file that would be replaced or removed is moved to mods\ViceHA-backup\<time>\ first.
 
 use std::path::{Path, PathBuf};
@@ -8,6 +8,20 @@ pub static VICEHOOK_DLL: &[u8] = include_bytes!(env!("VICEHOOK_DLL"));
 pub const VICEHOOK_VERSION: &str = env!("VICEHOOK_VERSION");
 /// ViceHook's and MinHook's licences, which ask to go along with every copy of ViceHook.dll.
 pub static VICEHOOK_LICENSE: &[u8] = include_bytes!("../licenses/ViceHook-LICENSE.txt");
+
+/// ViceHA.manifest.ini, read by ViceHook 0.21.0 and newer: the oldest ViceHook ViceHA runs on, and where its releases
+/// are, so ViceHook's own update check (when the player turned it on) names a newer ViceHA too.
+pub fn manifest_text() -> String {
+    format!(
+        "; Read by ViceHook (0.21.0 and newer). Written by ViceHA Setup.\r\n\
+         [plugin]\r\n\
+         min_vicehook = 0.9.0\r\n\
+         version = {}\r\n\
+         github = dekiller82/ViceHA\r\n\
+         asset = ViceHA-Setup.exe\r\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -58,7 +72,9 @@ pub fn read_settings(mods: &Path) -> Option<Settings> {
             section = line[1..line.len() - 1].to_ascii_lowercase();
             continue;
         }
-        let Some((k, v)) = line.split_once('=') else { continue };
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
         let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_string());
         match (section.as_str(), k.as_str()) {
             ("mqtt", "host") => s.host = v,
@@ -73,7 +89,8 @@ pub fn read_settings(mods: &Path) -> Option<Settings> {
             ("game", "notifications") => s.notifications = v != "0",
             ("game", "check_updates") => s.check_updates = v != "0",
             ("game", "debug_key") => {
-                s.debug_key = v.trim_start_matches(['F', 'f']).parse().ok().filter(|n| (1..=12).contains(n)).unwrap_or(8)
+                s.debug_key =
+                    v.trim_start_matches(['F', 'f']).parse().ok().filter(|n| (1..=12).contains(n)).unwrap_or(8)
             }
             _ => {}
         }
@@ -142,7 +159,11 @@ impl Backup {
         }
         let to = self.dir.join(file.file_name().unwrap_or_default());
         std::fs::rename(file, &to)?;
-        log.push(format!("Kept the old {} in {}", file.file_name().unwrap_or_default().to_string_lossy(), self.dir.display()));
+        log.push(format!(
+            "Kept the old {} in {}",
+            file.file_name().unwrap_or_default().to_string_lossy(),
+            self.dir.display()
+        ));
         Ok(())
     }
 }
@@ -155,7 +176,9 @@ fn put(path: &Path, bytes: &[u8], backup: &mut Backup, log: &mut Vec<String>) ->
             log.push(format!("{name} is already up to date"));
             return Ok(());
         }
-        backup.take(path, log).map_err(|e| format!("Couldn't move the old {name} aside: {e}. Is the game still running?"))?;
+        backup
+            .take(path, log)
+            .map_err(|e| format!("Couldn't move the old {name} aside: {e}. Is the game still running?"))?;
     }
     std::fs::write(path, bytes).map_err(|e| format!("Couldn't write {name}: {e}"))?;
     log.push(format!("Installed {name}"));
@@ -180,6 +203,7 @@ pub fn install(plan: &Plan) -> Result<Vec<String>, (String, Vec<String>)> {
             log.push("Kept your ViceHook.dll".into());
         }
         put(&plan.mods.join("ViceHA.asi"), VICEHA_ASI, &mut backup, log)?;
+        put(&plan.mods.join("ViceHA.manifest.ini"), manifest_text().as_bytes(), &mut backup, log)?;
         put(&plan.mods.join("ViceHA.ini"), ini_text(plan.settings).as_bytes(), &mut backup, log)?;
         Ok(())
     };
@@ -193,7 +217,7 @@ pub fn install(plan: &Plan) -> Result<Vec<String>, (String, Vec<String>)> {
 pub fn uninstall(mods: &Path, vicehook_too: bool) -> Result<Vec<String>, String> {
     let mut log = Vec::new();
     let mut backup = Backup::new(mods);
-    let mut names = vec!["ViceHA.asi", "ViceHA.ini"];
+    let mut names = vec!["ViceHA.asi", "ViceHA.manifest.ini", "ViceHA.ini"];
     if vicehook_too {
         names.push("ViceHook.dll");
         names.push("ViceHook-LICENSE.txt");
@@ -232,7 +256,8 @@ pub fn status(mods: &Path) -> Status {
 pub fn version_in(asi: &[u8]) -> Option<String> {
     const MARK: &[u8] = b"ViceHA-version:";
     let at = asi.windows(MARK.len()).position(|w| w == MARK)? + MARK.len();
-    let v: String = asi[at..].iter().take(20).take_while(|b| b.is_ascii_digit() || **b == b'.').map(|b| *b as char).collect();
+    let v: String =
+        asi[at..].iter().take(20).take_while(|b| b.is_ascii_digit() || **b == b'.').map(|b| *b as char).collect();
     (v.matches('.').count() == 2).then_some(v)
 }
 
@@ -253,6 +278,10 @@ mod tests {
         assert!(log.iter().any(|l| l.contains("Kept your ViceHook")));
         assert_eq!(std::fs::read(mods.join("ViceHook.dll")).unwrap(), b"kerosene's vicehook");
         assert_eq!(std::fs::read(mods.join("ViceHA.asi")).unwrap(), VICEHA_ASI);
+        let manifest = std::fs::read_to_string(mods.join("ViceHA.manifest.ini")).unwrap();
+        assert!(
+            manifest.contains(&format!("version = {}\r\n", env!("CARGO_PKG_VERSION"))) && manifest.contains("[plugin]")
+        );
         let back = read_settings(&mods).unwrap();
         assert_eq!(back, s, "the ini reads back as written");
         // Again with a changed setting and ViceHook replaced: the old files go to a backup.
@@ -271,7 +300,11 @@ mod tests {
         // Uninstall moves ViceHA out, ViceHook stays.
         std::thread::sleep(std::time::Duration::from_millis(1100)); // a new backup folder name
         uninstall(&mods, false).unwrap();
-        assert!(!mods.join("ViceHA.asi").exists() && !mods.join("ViceHA.ini").exists());
+        assert!(
+            !mods.join("ViceHA.asi").exists()
+                && !mods.join("ViceHA.ini").exists()
+                && !mods.join("ViceHA.manifest.ini").exists()
+        );
         assert!(mods.join("ViceHook.dll").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

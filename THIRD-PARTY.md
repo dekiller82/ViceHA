@@ -5,8 +5,8 @@
 Copyright (c) 2026 Ethan Aldrich, MIT licence: see `sdk/vicehook/LICENSE` and `sdk/vicehook/NOTICE.md`.
 
 ## ViceHook.dll in ViceHA Setup (MIT, with MinHook: BSD-2-Clause)
-ViceHA Setup carries `ViceHook.dll`, built unchanged from ViceHook v0.9.0 (github.com/0x000NULL/vicehook, commit
-c4f3532) by `build-all.bat`. ViceHook contains MinHook (github.com/TsudaKageyu/minhook, BSD-2-Clause, Copyright (C)
+ViceHA Setup carries `ViceHook.dll`, built unchanged from ViceHook v0.28.1 (github.com/0x000NULL/vicehook, commit
+ee5d52a) by `build-all.bat`. ViceHook contains MinHook (github.com/TsudaKageyu/minhook, BSD-2-Clause, Copyright (C)
 2009-2017 Tsuda Kageyu, with portions Copyright (c) 2008-2009 Vyacheslav Patkov). Both licences are in
 `installer/licenses/ViceHook-LICENSE.txt`, which Setup installs next to `ViceHook.dll`.
 

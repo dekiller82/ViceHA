@@ -1,13 +1,13 @@
 @echo off
-rem Builds everything for a release: ViceHook.dll from ViceHook's own source (pinned to v0.9.0), ViceHA.asi, the
+rem Builds everything for a release: ViceHook.dll from ViceHook's own source (pinned to v0.28.1), ViceHA.asi, the
 rem release zip, and ViceHA Setup (the installer, which carries both files inside it).
 rem Needs: Visual Studio 2022 or newer with "Desktop development with C++" (it brings CMake and Ninja), Git, and Rust.
 setlocal
 cd /d "%~dp0"
 echo %CMDCMDLINE% | findstr /I /C:"/c " >nul && set "PAUSE_AT_END=1"
 set "VH_REPO=https://github.com/0x000NULL/vicehook.git"
-set "VH_TAG=v0.9.0"
-set "VH_COMMIT=c4f3532"
+set "VH_TAG=v0.28.1"
+set "VH_COMMIT=ee5d52a"
 
 where cl >nul 2>&1 && goto have_cl
 set "VCVARS="

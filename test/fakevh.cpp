@@ -28,6 +28,10 @@ VH_API uint64_t* nativeCall() {
         static const bool run = getenv("FAKEVH_LONG") != nullptr;
         g_ret[0] = run ? (g_frame / 5) % 60 : 5;
     } break;
+#ifdef FAKEVH_NEW
+    case 0xE2DA35F466854298ull: g_ret[0] = 1; break;                              // in a vehicle
+    case 0xE5D157829F6B52FEull: g_ret[0] = 0x5678; g_ret[1] = 1; break;           // that vehicle
+#endif
     case 0x09D5557CAEFDE2C9ull: g_ret[0] = joaat("am_thunder_storm"); break;
     case 0x3ECFDDB46CE4A0B3ull: { float f = 0.5f; memcpy(g_ret, &f, 4); } break;
     case 0x5ACC207E04945AEFull: {  // speed; FAKEVH_LONG=1: changes every frame, like driving (an update each read)
@@ -57,11 +61,41 @@ VH_API uint32_t getGameVersion() { return 1794606036; }
 VH_API uint32_t getHookVersion() { return 0x000304; }
 VH_API void logLine(const char* s) { printf("[log] %s\n", s); }
 VH_API void* getGameBase() { return nullptr; }
+#ifdef FAKEVH_NEW
+// Built with /DFAKEVH_NEW: the exports of newer ViceHook builds, with fixed answers.
+VH_API int64_t moneyGet(int which) { return which == 0 ? 1500 : which == 2 ? 20000 : which == 3 ? 500 : 7; }
+VH_API int hudObjectiveGet(char* out, int cap) { return snprintf(out, cap, "Go to \"the docks\""); }
+VH_API int autosaveRunning() { return g_frame > 50 ? 1 : 0; }
+VH_API BOOL phoneScreenOpen() { return TRUE; }
+VH_API int phoneHomeStatus(uint32_t* ids, uint32_t* flags, int cap) {
+    for (int i = 0; i < cap && i < 2; ++i) ids[i] = 100 + i, flags[i] = i == 1 ? 1 : 0;
+    return 2;
+}
+VH_API int gameFieldInfo(const char* name, char* out, int cap) { snprintf(out, cap, "fake %s", name); return 1; }
+VH_API BOOL gameFieldGet(Entity e, const char* name, double* v) {
+    if (e.a != 0x5678) return FALSE;
+    if (!strcmp(name, "vehicle.engine.speed")) *v = 400;
+    else if (!strcmp(name, "vehicle.engine.redline_speed")) *v = 800;
+    else if (!strcmp(name, "vehicle.gearbox.current_gear")) *v = 3;
+    else if (!strcmp(name, "vehicle.gearbox.reverse_gear")) *v = 0;
+    else if (!strcmp(name, "vehicle.gearbox.first_forward_gear")) *v = 1;
+    else return FALSE;
+    return TRUE;
+}
+typedef void (*VhPauseRowFn)(int, void*);
+static int g_rows = 0;
+VH_API int pauseRowAdd(const char* label, const char* text, VhPauseRowFn, void*) { printf("[pauserow add %d] %s: %s\n", g_rows + 1, label, text); return ++g_rows; }
+VH_API BOOL pauseRowRemove(int id) { printf("[pauserow remove %d]\n", id); return TRUE; }
+VH_API int updatesState() { return 1; }
+static void (*g_unload)() = nullptr;
+VH_API void unloadHandlerRegister(HMODULE, void (*h)()) { g_unload = h; }
+#endif
 // The host: load the plugin, run its fiber for N frames, unload it.
 extern "C" __declspec(dllexport) int runHost(const wchar_t* asi, int frames) {
     g_host = ConvertThreadToFiber(nullptr);
     HMODULE m = LoadLibraryW(asi);
     if (!m || !g_main) { printf("load failed %lu\n", GetLastError()); return 1; }
+    if (auto onLoad = reinterpret_cast<void (*)()>(GetProcAddress(m, "ViceHookOnLoad"))) onLoad();  // as ViceHook 0.9.1+
     g_script = CreateFiber(256 * 1024, fiberMain, nullptr);
     auto key = [](DWORD k) { if (g_kb) { g_kb(k, 1, 0, 0, 0, 0, 0); g_kb(k, 1, 0, 0, 0, 1, 1); } };
     const bool longRun = getenv("FAKEVH_LONG") != nullptr;  // no debug menu: test mode would freeze the values
@@ -71,9 +105,15 @@ extern "C" __declspec(dllexport) int runHost(const wchar_t* asi, int frames) {
         if (g_frame == 33) { key(VK_RIGHT); key(VK_RIGHT); key(VK_RIGHT); }
         if (g_frame == 34) { key(VK_DOWN); key(VK_LEFT); key(VK_LEFT); }  // health 75 -> 65
         if (g_frame == 40) g_draw = fopen("menu_frame.txt", "w");
+#ifdef FAKEVH_NEW
+        if (g_frame == 60 && getenv("FAKEVH_PAUSE")) { const int sec = atoi(getenv("FAKEVH_PAUSE")) > 1 ? atoi(getenv("FAKEVH_PAUSE")) : 3; printf("[host] pause menu open: the script is held %d s\n", sec); Sleep(sec * 1000); printf("[host] pause menu closed\n"); }
+#endif
         SwitchToFiber(g_script);
         if (g_frame == 40) { fclose(g_draw); g_draw = nullptr; }
     }
+#ifdef FAKEVH_NEW
+    if (g_unload) { g_unload(); printf("[host] unload handler ran\n"); }
+#endif
     FreeLibrary(m);
     printf("[host] unloaded\n");
     Sleep(300);

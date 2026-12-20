@@ -6,6 +6,8 @@ blueprint:
     wasted or respawn, you get in or out of a vehicle. For example: pause the
     music when you're wanted, turn on a fan when you get in a car, or turn on
     a gaming scene when the game starts. Leave an event empty to skip it.
+
+    Blueprint version 2.
   domain: automation
   author: ViceHA
   source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/game_events.yaml
@@ -114,6 +116,11 @@ max: 10
 max_exceeded: silent
 
 triggers:
+  # ViceHA asks once per game start which blueprints (and versions) are in use, to say in game when one has an
+  # update. Only this blueprint's name and version are sent back.
+  - trigger: mqtt
+    topic: viceha/blueprints/hello
+    id: viceha_hello
   - trigger: state
     entity_id: !input in_game_sensor
     from: "unavailable"
@@ -156,6 +163,16 @@ triggers:
     id: exit
 
 actions:
+  - if:
+      - condition: trigger
+        id: viceha_hello
+    then:
+      - action: mqtt.publish
+        continue_on_error: true
+        data:
+          topic: viceha/blueprints/version
+          payload: '{"blueprint": "game_events", "version": 2}'
+      - stop: Told ViceHA this blueprint's version
   - choose:
       - conditions:
           - condition: trigger

@@ -134,7 +134,9 @@ fn read_retained(s: &mut TcpStream, topic: &str) -> Option<String> {
     s.set_read_timeout(Some(Duration::from_millis(300))).ok();
     let until = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < until {
-        let Some((first, b)) = read_packet(s) else { continue };
+        let Some((first, b)) = read_packet(s) else {
+            continue;
+        };
         if first & 0xF0 == 0x30 && b.len() >= 2 {
             let tl = u16::from_be_bytes([b[0], b[1]]) as usize;
             let skip = 2 + tl + if first & 0x06 != 0 { 2 } else { 0 };
@@ -154,30 +156,60 @@ pub const ENTITIES: &[(&str, &str, &str, &str, &str, bool)] = &[
     ("sensor", "health", "Health", "mdi:heart", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
     ("binary_sensor", "dead", "Wasted", "mdi:skull", "", false),
     ("binary_sensor", "in_vehicle", "In vehicle", "mdi:car", "", false),
-    (
-        "sensor",
-        "speed",
-        "Speed",
-        "mdi:speedometer",
-        r#","unit_of_measurement":"km/h","device_class":"speed","state_class":"measurement""#,
-        false,
-    ),
+    ("sensor", "speed", "Speed", "mdi:speedometer", r#","unit_of_measurement":"km/h","device_class":"speed","state_class":"measurement""#, false),
     ("binary_sensor", "in_water", "In water", "mdi:waves", "", false),
     ("sensor", "game_time", "Game time", "mdi:clock-outline", "", false),
     ("sensor", "game_hour", "Game hour", "mdi:weather-sunset", r#","state_class":"measurement""#, false),
     ("sensor", "weather", "Weather", "mdi:weather-partly-cloudy", "", false),
-    (
-        "sensor",
-        "weather_kind",
-        "Weather type",
-        "mdi:weather-cloudy-clock",
-        r#","device_class":"enum","options":["clear","cloudy","fog","rain","storm","unknown"]"#,
-        false,
-    ),
+    ("sensor", "weather_kind", "Weather type", "mdi:weather-cloudy-clock", r#","device_class":"enum","options":["clear","cloudy","fog","rain","storm","unknown"]"#, false),
     ("sensor", "rain", "Rain", "mdi:weather-rainy", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
     ("binary_sensor", "test_mode", "Test mode", "mdi:test-tube", r#","entity_category":"diagnostic""#, false),
     ("binary_sensor", "on_bike", "On a bike", "mdi:motorbike", "", true),
     ("binary_sensor", "siren", "Siren on", "mdi:car-emergency", "", true),
+    ("binary_sensor", "fighting", "In a fight", "mdi:sword-cross", "", false),
+    ("binary_sensor", "explosion_near", "Explosion nearby", "mdi:bomb", "", false),
+    ("sensor", "enemies", "Enemies fighting you", "mdi:account-group", r#","state_class":"measurement""#, false),
+    ("sensor", "fires_near", "Fires nearby", "mdi:fire", r#","state_class":"measurement""#, false),
+    ("binary_sensor", "busted", "Busted", "mdi:handcuffs", "", true),
+    ("binary_sensor", "on_fire", "On fire", "mdi:fire-alert", "", false),
+    ("binary_sensor", "knocked_down", "Knocked down", "mdi:human-handsdown", "", false),
+    ("binary_sensor", "reloading", "Reloading", "mdi:reload", "", false),
+    ("sensor", "engine_health", "Engine health", "mdi:engine", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
+    ("sensor", "body_health", "Body health", "mdi:car-wrench", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
+    ("binary_sensor", "airborne", "Vehicle in the air", "mdi:car-lifted-pickup", "", false),
+    ("binary_sensor", "burnout", "Burnout", "mdi:tire", "", false),
+    ("binary_sensor", "upside_down", "Upside down", "mdi:rotate-3d-variant", "", false),
+    ("binary_sensor", "at_red_light", "At a red light", "mdi:traffic-light", "", true),
+    ("binary_sensor", "car_alarm", "Car alarm", "mdi:car-key", "", true),
+    ("sensor", "vehicle_type", "Vehicle type", "mdi:car-info", r#","device_class":"enum","options":["none","car","bike","boat","train"]"#, false),
+    ("binary_sensor", "sprinting", "Sprinting", "mdi:run-fast", "", false),
+    ("binary_sensor", "jumping", "Jumping", "mdi:human-handsup", "", false),
+    ("binary_sensor", "climbing", "Climbing", "mdi:stairs-up", "", false),
+    ("binary_sensor", "falling", "Falling", "mdi:arrow-down-bold", "", false),
+    ("binary_sensor", "crouching", "Crouching", "mdi:human-male-height-variant", "", true),
+    ("binary_sensor", "swimming", "Swimming", "mdi:swim", "", false),
+    ("binary_sensor", "underwater", "Underwater", "mdi:diving-scuba", "", false),
+    ("binary_sensor", "parachuting", "Parachuting", "mdi:parachute", "", false),
+    ("sensor", "height", "Height above ground", "mdi:arrow-expand-vertical", r#","unit_of_measurement":"m","device_class":"distance","state_class":"measurement""#, false),
+    ("binary_sensor", "special_ability", "Special ability", "mdi:lightning-bolt", "", false),
+    ("binary_sensor", "indoors", "Indoors", "mdi:home", "", false),
+    ("sensor", "wind", "Wind", "mdi:weather-windy", r#","unit_of_measurement":"km/h","device_class":"wind_speed","state_class":"measurement""#, false),
+    ("sensor", "snow", "Snow", "mdi:snowflake", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
+    ("sensor", "game_weekday", "Game weekday", "mdi:calendar-week", r#","device_class":"enum","options":["monday","tuesday","wednesday","thursday","friday","saturday","sunday","unknown"]"#, false),
+    ("sensor", "game_day", "Game day of the month", "mdi:calendar", "", false),
+    ("sensor", "game_month", "Game month", "mdi:calendar-month", "", false),
+    ("binary_sensor", "cinematic_cam", "Cinematic camera", "mdi:movie-open", "", false),
+    ("binary_sensor", "screen_black", "Screen black or switching", "mdi:television-off", "", false),
+    ("sensor", "rpm", "Engine RPM", "mdi:gauge", r#","unit_of_measurement":"rpm","state_class":"measurement""#, false),
+    ("sensor", "revs", "Revs", "mdi:gauge-full", r#","unit_of_measurement":"%","state_class":"measurement""#, false),
+    ("sensor", "gear", "Gear", "mdi:car-shift-pattern", "", false),
+    ("sensor", "cash", "Cash", "mdi:cash", r#","unit_of_measurement":"$","state_class":"measurement""#, false),
+    ("sensor", "bank", "Bank", "mdi:bank", r#","unit_of_measurement":"$","state_class":"measurement""#, false),
+    ("binary_sensor", "phone_open", "Phone open", "mdi:cellphone", "", false),
+    ("binary_sensor", "phone_notification", "Phone notification", "mdi:message-badge", "", false),
+    ("binary_sensor", "saving", "Saving", "mdi:content-save", "", false),
+    ("sensor", "objective", "Objective", "mdi:flag-checkered", "", false),
+    ("binary_sensor", "paused", "Paused", "mdi:pause-circle", "", false),
 ];
 
 fn json_str(s: &str) -> String {

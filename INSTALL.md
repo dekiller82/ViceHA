@@ -18,6 +18,7 @@ Make the folder if it isn't there.
 Copy everything in this zip's `mods` folder into your mods folder:
 
 - `ViceHA.asi`: the plugin.
+- `ViceHA.manifest.ini`: tells ViceHook (0.21.0 and newer) ViceHA's version, for ViceHook's own update check.
 - `ViceHA.ini`: its settings.
 - `ViceHook.dll` and `ViceHook-LICENSE.txt`: ViceHook, which loads the plugin into the game. **If you already have a
   `ViceHook.dll`** (Kerosene and other mods install it too), keep yours and don't copy these two.
@@ -53,8 +54,8 @@ Then click a blueprint, **Create automation**, pick your GTA VI sensor and your 
 
 ## Updating and removing
 
-- **Update:** replace `ViceHA.asi` with the new one. Keep your `ViceHA.ini`.
-- **Remove:** delete `ViceHA.asi` and `ViceHA.ini` (and `ViceHook.dll` if nothing else uses it).
+- **Update:** replace `ViceHA.asi` and `ViceHA.manifest.ini` with the new ones. Keep your `ViceHA.ini`.
+- **Remove:** delete `ViceHA.asi`, `ViceHA.manifest.ini` and `ViceHA.ini` (and `ViceHook.dll` if nothing else uses it).
 
 ## Not working?
 

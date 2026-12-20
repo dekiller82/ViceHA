@@ -16,6 +16,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <mutex>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -23,11 +25,11 @@
 #include "natives.h"  // ViceHook SDK
 
 // ViceHA Setup reads the installed version from this text in ViceHA.asi (exported, so the linker keeps it).
-extern "C" __declspec(dllexport) const char ViceHA_version[] = "ViceHA-version:0.3.1";
+extern "C" __declspec(dllexport) const char ViceHA_version[] = "ViceHA-version:0.4.0";
 
 namespace {
 
-constexpr const char* kVersion = "0.3.1";
+constexpr const char* kVersion = "0.4.0";
 
 // ---- settings (ViceHA.ini beside ViceHA.asi) ------------------------------------------------------------------
 struct Config {
@@ -51,6 +53,55 @@ mqtt::Client* g_client = nullptr;  // never deleted: an unload must not run Wins
 void log(const std::string& s) { logLine(("ViceHA: " + s).c_str()); }
 void notify(const std::string& s) {
     if (g_cfg.notifications) showNotification(("ViceHA: " + s).c_str());
+}
+
+// ---- newer ViceHook functions, looked up at start ------------------------------------------------------------------
+// ViceHA links only what ViceHook 0.9.0 has. These came later: each one is looked up in the ViceHook.dll that runs, and
+// a value or feature whose function is missing is left out (so ViceHA still loads on an older ViceHook).
+struct VhPauseRowInfo_ {
+    int ready, inList, focused, opened, pageOpen;
+};
+typedef void (*PauseRowFn)(int id, void* ctx);
+struct Optional {
+    int64_t (*moneyGet)(int which) = nullptr;                                     // 0.14.0
+    int (*hudObjectiveGet)(char* out, int cap) = nullptr;                         // 0.14.0
+    int (*autosaveRunning)() = nullptr;                                           // 0.9.1
+    BOOL (*phoneScreenOpen)() = nullptr;                                          // 0.23.0
+    int (*phoneHomeStatus)(uint32_t* ids, uint32_t* flags, int cap) = nullptr;    // 0.26.0
+    int (*gameFieldInfo)(const char* name, char* out, int cap) = nullptr;         // 0.20.0
+    BOOL (*gameFieldGet)(Entity e, const char* name, double* value) = nullptr;    // 0.20.0
+    int (*pauseRowAdd)(const char* label, const char* text, PauseRowFn fn, void* ctx) = nullptr;  // 0.28.1
+    BOOL (*pauseRowRemove)(int id) = nullptr;                                     // 0.28.1
+    int (*updatesState)() = nullptr;                                              // 0.21.0
+    void (*unloadHandlerRegister)(HMODULE module, void (*handler)()) = nullptr;   // 0.10.0
+    bool engine = false, gears = false;  // the vehicle fields this build has (gameFieldInfo said 1)
+};
+Optional g_opt;
+std::atomic<bool> g_optLoaded{false};
+
+template <class F>
+void lookUp(HMODULE vh, F& f, const char* name) {
+    f = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(vh, name)));
+}
+// Any thread, more than once (the first call wins).
+void loadOptional() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        HMODULE vh = GetModuleHandleW(L"ViceHook.dll");
+        if (!vh) return;
+        lookUp(vh, g_opt.moneyGet, "moneyGet");
+        lookUp(vh, g_opt.hudObjectiveGet, "hudObjectiveGet");
+        lookUp(vh, g_opt.autosaveRunning, "autosaveRunning");
+        lookUp(vh, g_opt.phoneScreenOpen, "phoneScreenOpen");
+        lookUp(vh, g_opt.phoneHomeStatus, "phoneHomeStatus");
+        lookUp(vh, g_opt.gameFieldInfo, "gameFieldInfo");
+        lookUp(vh, g_opt.gameFieldGet, "gameFieldGet");
+        lookUp(vh, g_opt.pauseRowAdd, "pauseRowAdd");
+        lookUp(vh, g_opt.pauseRowRemove, "pauseRowRemove");
+        lookUp(vh, g_opt.updatesState, "updatesState");
+        lookUp(vh, g_opt.unloadHandlerRegister, "unloadHandlerRegister");
+        g_optLoaded = true;
+    });
 }
 
 std::wstring besideModule(const wchar_t* name) {
@@ -100,7 +151,8 @@ const char* kTemplate =
     "[game]\r\n"
     "; How often the game is read, in milliseconds (50 to 2000).\r\n"
     "update_ms=100\r\n"
-    "; 1: also the siren and on-a-bike values. They use game functions that are less well known.\r\n"
+    "; 1: also the experimental values: siren, on a bike, busted, at a red light, car alarm and crouching. Their game\r\n"
+    "; functions are less well known: tell us which ones work.\r\n"
     "experimental=0\r\n"
     "; 0: no messages in the corner of the screen.\r\n"
     "notifications=1\r\n"
@@ -190,6 +242,31 @@ struct GameState {
     std::string weather = "unknown", weatherKind = "unknown";
     int rain = 0;  // percent
     bool testMode = false;  // values from the debug menu, not the game
+
+    // The newer values. A game function this game lacks, or an experimental one with experimental=0, leaves its value
+    // at "nothing" (off, 0, none).
+    // Fighting and danger.
+    bool fighting = false, explosionNear = false, busted = false, onFire = false, knockedDown = false, reloading = false;
+    int enemies = 0, firesNear = 0;
+    // Driving (the vehicle you are in; 0 / off on foot).
+    int engineHealth = 0, bodyHealth = 0;  // percent
+    bool airborne = false, burnout = false, upsideDown = false, atRedLight = false, carAlarm = false;
+    std::string vehicleType = "none";  // none, car, bike, boat, train
+    // The character.
+    bool sprinting = false, jumping = false, climbing = false, falling = false, crouching = false, swimming = false,
+         underwater = false, parachuting = false, specialAbility = false;
+    int heightM = 0;  // above the ground (of what you're in, when in a vehicle)
+    // World and screen.
+    bool indoors = false, cinematicCam = false, screenBlack = false;
+    int windKmh = 0, snow = 0;  // snow in percent
+    int day = 0, month = 0;     // 1-31, 1-12 (0: unknown)
+    std::string weekday = "unknown";
+    // From newer ViceHook functions (see Optional): left at "nothing" on a ViceHook without them.
+    int rpm = 0, revs = 0;     // engine revolutions a minute, and percent of the redline
+    std::string gear = "none";  // R, N, 1, 2, ... (none on foot)
+    long long cash = 0, bank = 0;  // the wallet, and BuckMe checking plus Family Savings
+    bool phoneOpen = false, phoneNotification = false, saving = false;
+    std::string objective;  // the objective line at the bottom of the screen ("" when none)
 };
 
 // Natives this plugin calls, checked once: one that this game or ViceHook doesn't have is left out.
@@ -215,6 +292,50 @@ const Need kNeeds[] = {
     {0x6F9A64F38E2B40A7ull, "GET_IS_LOADING_SCREEN_ACTIVE", false},
     {0x94C74948338D2A83ull, "IS_PED_ON_ANY_BIKE", true},
     {0x2BD8340A7E0612F6ull, "IS_VEHICLE_SIREN_ON", true},
+    // The newer values. The SDK marks each name verified or corroborated (it fits the game's code), except the four
+    // left experimental: their names are guesses (inferred) or may belong to a neighbouring function (guide).
+    {0x6C660BB25792A0F9ull, "GET_ENTITY_COORDS", false},
+    {0x32F80E5ECB9E97D7ull, "IS_PED_SHOOTING", false},
+    {0xB41E31626C906982ull, "IS_PLAYER_FREE_AIMING", false},
+    {0xE152AEA6B1DF64D3ull, "IS_PED_IN_MELEE_COMBAT", false},
+    {0x27D3446F29D227B9ull, "IS_EXPLOSION_IN_SPHERE", false},
+    {0xF54FF834CC94C2DFull, "COUNT_PEDS_IN_COMBAT_WITH_TARGET_WITHIN_RADIUS", false},
+    {0x0519E1F7069E8439ull, "GET_NUMBER_OF_FIRES_IN_RANGE", false},
+    {0x9C3A7C8B37E7C516ull, "IS_PLAYER_BEING_ARRESTED", true},
+    {0x31DA83C1E4283C8Eull, "IS_ENTITY_ON_FIRE", false},
+    {0xA7E3A4AAB81B1688ull, "IS_PED_RAGDOLL", false},
+    {0x4BEC7117B045331Cull, "IS_PED_BEING_STUNNED", false},
+    {0x739BA6AEDB4EFF39ull, "IS_PED_RELOADING", false},
+    {0xBC4DDF7E6F240053ull, "GET_VEHICLE_ENGINE_HEALTH", false},
+    {0x81CC3E91BDEEC47Aull, "GET_VEHICLE_BODY_HEALTH", false},
+    {0xB68DFF497791C813ull, "IS_ENTITY_IN_AIR", false},
+    {0x03F9F3B7C0AFD657ull, "IS_VEHICLE_IN_BURNOUT", false},
+    {0xBE5526B5EF621C25ull, "IS_ENTITY_UPSIDEDOWN", false},
+    {0xA6F8F9EADD35F464ull, "IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", true},
+    {0xBADBA0A62170658Bull, "IS_VEHICLE_ALARM_ACTIVATED", true},
+    {0x6DEF2C9A2589560Cull, "GET_ENTITY_MODEL", false},
+    {0xA48BC4EA86630383ull, "IS_THIS_MODEL_A_BOAT", false},
+    {0x3E120E8B03F73707ull, "IS_THIS_MODEL_A_TRAIN", false},
+    {0xD3F03E97A81BA832ull, "IS_PED_SPRINTING", false},
+    {0xFF5F4068312543A6ull, "IS_PED_JUMPING", false},
+    {0xB74019DCAC1734B0ull, "IS_PED_CLIMBING", false},
+    {0x0E3B205C046D5EFDull, "IS_PED_FALLING", false},
+    {0x4A3A181499F79EF6ull, "IS_PED_DUCKING", true},
+    {0xED6A4B3D621CD89Cull, "IS_PED_SWIMMING", false},
+    {0xAC66D0CB3FDB7965ull, "IS_PED_SWIMMING_UNDER_WATER", false},
+    {0x833686498630267Dull, "GET_PED_PARACHUTE_STATE", false},
+    {0xF0E3EDFF82317425ull, "IS_PED_IN_PARACHUTE_FREE_FALL", false},
+    {0x5F709C16F2C4A451ull, "GET_ENTITY_HEIGHT_ABOVE_GROUND", false},
+    {0x82569A0F4E9DDC34ull, "IS_SPECIAL_ABILITY_ACTIVE", false},
+    {0xA89B909E4BE89767ull, "GET_INTERIOR_FROM_ENTITY", false},
+    {0xFBEEAF5B004818B1ull, "GET_WIND_SPEED", false},
+    {0xBE41E8F6E1A28D8Full, "GET_SNOW_LEVEL", false},
+    {0x804CFF89B22FD2B3ull, "GET_CLOCK_DAY_OF_WEEK", false},
+    {0x3ABB7F5A20D02869ull, "GET_CLOCK_DAY_OF_MONTH", false},
+    {0x86154E53D2BB1703ull, "GET_CLOCK_MONTH", false},
+    {0xCE552407408387F8ull, "IS_CINEMATIC_CAM_RENDERING", false},
+    {0x20D007B80AB8D37Full, "IS_SCREEN_FADED_OUT", false},
+    {0xAD6886E212DF34E0ull, "IS_PLAYER_SWITCH_IN_PROGRESS", false},
 };
 bool g_have[std::size(kNeeds)];
 bool have(const char* name) {
@@ -232,6 +353,133 @@ void checkNatives() {
     if (!missing.empty()) log("not in this game, left out:" + missing);
 }
 
+int percent(float v, float full) { return (v == v && full > 0.f) ? std::clamp(int(v * 100.f / full + 0.5f), 0, 100) : 0; }
+
+const char* kWeekdays[] = {"sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"};
+
+// The values only newer ViceHook builds can read (no natives read them). Script thread.
+void readViceHookExtras(GameState& s, Entity car) {
+    if (car.valid() && g_opt.gameFieldGet) {
+        double v = 0, redline = 0;
+        // radians a second
+        if (g_opt.engine && g_opt.gameFieldGet(car, "vehicle.engine.speed", &v) && v > 0 && v < 10000) {
+            s.rpm = int(v * 60.0 / (2.0 * 3.14159265358979) + 0.5);
+            if (g_opt.gameFieldGet(car, "vehicle.engine.redline_speed", &redline) && redline > 1)
+                s.revs = std::clamp(int(v * 100.0 / redline + 0.5), 0, 100);
+        }
+        double gear = 0, reverse = 0, first = 0;
+        if (g_opt.gears && g_opt.gameFieldGet(car, "vehicle.gearbox.current_gear", &gear) &&
+            g_opt.gameFieldGet(car, "vehicle.gearbox.reverse_gear", &reverse) &&
+            g_opt.gameFieldGet(car, "vehicle.gearbox.first_forward_gear", &first)) {
+            const int g = int(std::lround(gear)), r = int(std::lround(reverse)), f = int(std::lround(first));
+            if (g == r && g != f) s.gear = "R";
+            else if (g >= f && g - f < 20) s.gear = std::to_string(g - f + 1);
+            else s.gear = "N";
+        }
+    }
+    if (g_opt.moneyGet) {
+        const long long wallet = g_opt.moneyGet(0), checking = g_opt.moneyGet(2), savings = g_opt.moneyGet(3);
+        s.cash = wallet > 0 ? wallet : 0;
+        s.bank = (checking > 0 ? checking : 0) + (savings > 0 ? savings : 0);
+    }
+    if (g_opt.phoneScreenOpen) s.phoneOpen = g_opt.phoneScreenOpen() != FALSE;
+    if (g_opt.phoneHomeStatus) {
+        // The game's own tiles with their flags; bit 0 is the red notification badge. Known once the phone was opened.
+        uint32_t ids[64], flags[64];
+        const int n = std::min(g_opt.phoneHomeStatus(ids, flags, 64), 64);
+        for (int i = 0; i < n; ++i)
+            if (flags[i] & 1) s.phoneNotification = true;
+    }
+    if (g_opt.autosaveRunning) s.saving = g_opt.autosaveRunning() == 1;
+    if (g_opt.hudObjectiveGet) {
+        char o[256] = "";
+        const int n = g_opt.hudObjectiveGet(o, sizeof o);
+        if (n > 0) s.objective.assign(o, std::min<size_t>(size_t(n), sizeof o - 1));
+    }
+}
+
+// The newer values. `car` is the vehicle the character is in (not valid on foot).
+void readExtras(GameState& s, Ped me, Entity car) {
+    Vector3 at;
+    const bool where = have("GET_ENTITY_COORDS");
+    if (where) at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    // Fighting and danger. Single player is player 0.
+    s.fighting = (have("IS_PED_SHOOTING") && PED::IS_PED_SHOOTING(me)) ||
+                 (have("IS_PLAYER_FREE_AIMING") && PLAYER::IS_PLAYER_FREE_AIMING(0)) ||
+                 (have("IS_PED_IN_MELEE_COMBAT") && PED::IS_PED_IN_MELEE_COMBAT(me));
+    s.explosionNear = where && have("IS_EXPLOSION_IN_SPHERE") && FIRE::IS_EXPLOSION_IN_SPHERE(-1, at, 40.f);
+    if (where && have("COUNT_PEDS_IN_COMBAT_WITH_TARGET_WITHIN_RADIUS"))
+        s.enemies = std::clamp(PED::COUNT_PEDS_IN_COMBAT_WITH_TARGET_WITHIN_RADIUS(me, at, 100.f, 0), 0, 99);
+    if (where && have("GET_NUMBER_OF_FIRES_IN_RANGE"))
+        s.firesNear = std::clamp(FIRE::GET_NUMBER_OF_FIRES_IN_RANGE(at, 40.f), 0, 99);
+    s.busted = have("IS_PLAYER_BEING_ARRESTED") && PLAYER::IS_PLAYER_BEING_ARRESTED(me, TRUE);
+    s.onFire = have("IS_ENTITY_ON_FIRE") && FIRE::IS_ENTITY_ON_FIRE(me);
+    s.knockedDown = (have("IS_PED_RAGDOLL") && PED::IS_PED_RAGDOLL(me)) ||
+                    (have("IS_PED_BEING_STUNNED") && PED::IS_PED_BEING_STUNNED(me, 0));
+    s.reloading = have("IS_PED_RELOADING") && PED::IS_PED_RELOADING(me);
+    // Driving.
+    if (car.valid()) {
+        // Engine health goes from 1000 (new) down to below 0 (on fire); body health from 1000 to 0.
+        if (have("GET_VEHICLE_ENGINE_HEALTH")) s.engineHealth = percent(VEHICLE::GET_VEHICLE_ENGINE_HEALTH(car), 1000.f);
+        if (have("GET_VEHICLE_BODY_HEALTH")) s.bodyHealth = percent(VEHICLE::GET_VEHICLE_BODY_HEALTH(car), 1000.f);
+        s.airborne = have("IS_ENTITY_IN_AIR") && ENTITY::IS_ENTITY_IN_AIR(car);
+        s.burnout = have("IS_VEHICLE_IN_BURNOUT") && VEHICLE::IS_VEHICLE_IN_BURNOUT(car);
+        s.upsideDown = have("IS_ENTITY_UPSIDEDOWN") && ENTITY::IS_ENTITY_UPSIDEDOWN(car);
+        s.atRedLight = have("IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS") && VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS(car);
+        s.carAlarm = have("IS_VEHICLE_ALARM_ACTIVATED") && VEHICLE::IS_VEHICLE_ALARM_ACTIVATED(car);
+        s.vehicleType = s.onBike ? "bike" : "car";  // "bike" needs experimental=1 (IS_PED_ON_ANY_BIKE)
+        if (have("GET_ENTITY_MODEL")) {
+            const Hash model = ENTITY::GET_ENTITY_MODEL(car);
+            if (have("IS_THIS_MODEL_A_BOAT") && VEHICLE::IS_THIS_MODEL_A_BOAT(model)) s.vehicleType = "boat";
+            else if (have("IS_THIS_MODEL_A_TRAIN") && VEHICLE::IS_THIS_MODEL_A_TRAIN(model)) s.vehicleType = "train";
+        }
+    }
+    // The character.
+    s.sprinting = have("IS_PED_SPRINTING") && TASK::IS_PED_SPRINTING(me);
+    s.jumping = have("IS_PED_JUMPING") && PED::IS_PED_JUMPING(me);
+    s.climbing = have("IS_PED_CLIMBING") && PED::IS_PED_CLIMBING(me);
+    s.falling = have("IS_PED_FALLING") && PED::IS_PED_FALLING(me);
+    s.crouching = have("IS_PED_DUCKING") && PED::IS_PED_DUCKING(me);
+    s.swimming = have("IS_PED_SWIMMING") && PED::IS_PED_SWIMMING(me);
+    s.underwater = have("IS_PED_SWIMMING_UNDER_WATER") && PED::IS_PED_SWIMMING_UNDER_WATER(me);
+    if (have("GET_PED_PARACHUTE_STATE")) {
+        const int p = PED::GET_PED_PARACHUTE_STATE(me);  // 1 opening, 2 open (-1 none, 0 not pulled)
+        s.parachuting = p == 1 || p == 2;
+    }
+    s.parachuting = s.parachuting || (have("IS_PED_IN_PARACHUTE_FREE_FALL") && PED::IS_PED_IN_PARACHUTE_FREE_FALL(me));
+    if (have("GET_ENTITY_HEIGHT_ABOVE_GROUND")) {
+        const float h = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(car.valid() ? car : Entity(me), FALSE);
+        s.heightM = (h > 0.f && h < 10000.f) ? int(h + 0.5f) : 0;
+    }
+    s.specialAbility = have("IS_SPECIAL_ABILITY_ACTIVE") && PLAYER::IS_SPECIAL_ABILITY_ACTIVE(me, 0);
+    // World and screen.
+    s.indoors = have("GET_INTERIOR_FROM_ENTITY") && INTERIOR::GET_INTERIOR_FROM_ENTITY(me) != 0;
+    if (have("GET_WIND_SPEED")) {
+        const float w = MISC::GET_WIND_SPEED();  // metres a second
+        s.windKmh = (w > 0.f && w < 200.f) ? int(w * 3.6f + 0.5f) : 0;
+    }
+    if (have("GET_SNOW_LEVEL")) {
+        const float v = MISC::GET_SNOW_LEVEL();
+        s.snow = (v > 0.f && v <= 1.f) ? int(v * 100.f + 0.5f) : 0;
+    }
+    if (have("GET_CLOCK_DAY_OF_WEEK")) {
+        const int d = CLOCK::GET_CLOCK_DAY_OF_WEEK();  // 0 is Sunday
+        if (d >= 0 && d < 7) s.weekday = kWeekdays[d];
+    }
+    if (have("GET_CLOCK_DAY_OF_MONTH")) {
+        const int d = CLOCK::GET_CLOCK_DAY_OF_MONTH();
+        s.day = (d >= 1 && d <= 31) ? d : 0;
+    }
+    if (have("GET_CLOCK_MONTH")) {
+        const int m = CLOCK::GET_CLOCK_MONTH();  // 0 is January
+        s.month = (m >= 0 && m < 12) ? m + 1 : 0;
+    }
+    s.cinematicCam = have("IS_CINEMATIC_CAM_RENDERING") && CAM::IS_CINEMATIC_CAM_RENDERING();
+    s.screenBlack = (have("IS_SCREEN_FADED_OUT") && CAM::IS_SCREEN_FADED_OUT()) ||
+                    (have("IS_PLAYER_SWITCH_IN_PROGRESS") && STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS());
+    readViceHookExtras(s, car);
+}
+
 GameState readGame() {
     GameState s;
     if (!have("PLAYER_PED_ID")) return s;
@@ -247,11 +495,11 @@ GameState readGame() {
     s.dead = have("IS_ENTITY_DEAD") && ENTITY::IS_ENTITY_DEAD(me);
     if (s.dead) s.health = 0;
     s.inVehicle = have("IS_PED_IN_ANY_VEHICLE") && PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
-    Entity mover = me;
+    Entity mover = me, car{};
     if (s.inVehicle && have("GET_VEHICLE_PED_IS_USING")) {
         const Vehicle v = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
         if (v.valid()) {
-            mover = v;
+            mover = car = v;
             if (have("IS_VEHICLE_SIREN_ON")) s.siren = VEHICLE::IS_VEHICLE_SIREN_ON(v);
         }
     }
@@ -273,6 +521,7 @@ GameState readGame() {
         const float r = MISC::GET_RAIN_LEVEL();
         s.rain = (r > 0.f && r <= 1.f) ? int(r * 100.f + 0.5f) : 0;
     }
+    readExtras(s, me, car);
     return s;
 }
 
@@ -296,7 +545,39 @@ std::string stateJson(const GameState& s) {
              onOff(s.inGame), s.wanted, onOff(s.wanted > 0), s.health, onOff(s.dead), onOff(s.inVehicle), onOff(s.onBike),
              onOff(s.siren), s.speedKmh, onOff(s.inWater), s.hour, s.minute, s.hour, jsonEscape(s.weather).c_str(),
              s.weatherKind.c_str(), s.rain, onOff(s.testMode));
-    return b;
+    std::string j = b;
+    {
+        char e[1536];
+        snprintf(e, sizeof e,
+                 ",\"fighting\":\"%s\",\"explosion_near\":\"%s\",\"enemies\":%d,\"fires_near\":%d,\"busted\":\"%s\","
+                 "\"on_fire\":\"%s\",\"knocked_down\":\"%s\",\"reloading\":\"%s\","
+                 "\"engine_health\":%d,\"body_health\":%d,\"airborne\":\"%s\",\"burnout\":\"%s\",\"upside_down\":\"%s\","
+                 "\"at_red_light\":\"%s\",\"car_alarm\":\"%s\",\"vehicle_type\":\"%s\","
+                 "\"sprinting\":\"%s\",\"jumping\":\"%s\",\"climbing\":\"%s\",\"falling\":\"%s\",\"crouching\":\"%s\","
+                 "\"swimming\":\"%s\",\"underwater\":\"%s\",\"parachuting\":\"%s\",\"height\":%d,\"special_ability\":\"%s\","
+                 "\"indoors\":\"%s\",\"wind\":%d,\"snow\":%d,\"game_weekday\":\"%s\",\"game_day\":%d,\"game_month\":%d,"
+                 "\"cinematic_cam\":\"%s\",\"screen_black\":\"%s\"}",
+                 onOff(s.fighting), onOff(s.explosionNear), s.enemies, s.firesNear, onOff(s.busted), onOff(s.onFire),
+                 onOff(s.knockedDown), onOff(s.reloading), s.engineHealth, s.bodyHealth, onOff(s.airborne), onOff(s.burnout),
+                 onOff(s.upsideDown), onOff(s.atRedLight), onOff(s.carAlarm), s.vehicleType.c_str(), onOff(s.sprinting),
+                 onOff(s.jumping), onOff(s.climbing), onOff(s.falling), onOff(s.crouching), onOff(s.swimming),
+                 onOff(s.underwater), onOff(s.parachuting), s.heightM, onOff(s.specialAbility), onOff(s.indoors), s.windKmh,
+                 s.snow, s.weekday.c_str(), s.day, s.month, onOff(s.cinematicCam), onOff(s.screenBlack));
+        j.pop_back();  // the closing brace
+        j += e;
+    }
+    {
+        char e[512];
+        snprintf(e, sizeof e,
+                 ",\"rpm\":%d,\"revs\":%d,\"gear\":\"%s\",\"cash\":%lld,\"bank\":%lld,\"phone_open\":\"%s\","
+                 "\"phone_notification\":\"%s\",\"saving\":\"%s\",\"paused\":\"OFF\",\"objective\":\"",
+                 s.rpm, s.revs, s.gear.c_str(), s.cash, s.bank, onOff(s.phoneOpen), onOff(s.phoneNotification),
+                 onOff(s.saving));
+        j.pop_back();
+        j += e;
+        j += jsonEscape(s.objective) + "\"}";
+    }
+    return j;
 }
 
 struct Entity_ {
@@ -306,7 +587,16 @@ struct Entity_ {
     const char* icon;
     const char* extra;      // more discovery fields, or ""
     bool experimental;
+    bool (*available)() = nullptr;  // for values of newer ViceHook functions: false leaves the entity out
 };
+bool haveEngine() { return g_opt.gameFieldGet && g_opt.engine; }
+bool haveGears() { return g_opt.gameFieldGet && g_opt.gears; }
+bool haveMoney() { return g_opt.moneyGet != nullptr; }
+bool havePhoneOpen() { return g_opt.phoneScreenOpen != nullptr; }
+bool havePhoneBadge() { return g_opt.phoneHomeStatus != nullptr; }
+bool haveSaving() { return g_opt.autosaveRunning != nullptr; }
+bool haveObjective() { return g_opt.hudObjectiveGet != nullptr; }
+bool havePaused() { return g_opt.unloadHandlerRegister != nullptr; }  // the pause watch needs it (see watchThread)
 const Entity_ kEntities[] = {
     {"binary_sensor", "in_game", "In game", "mdi:gamepad-variant", "", false},
     {"sensor", "wanted_level", "Wanted level", "mdi:star", ",\"state_class\":\"measurement\"", false},
@@ -326,6 +616,59 @@ const Entity_ kEntities[] = {
     {"binary_sensor", "test_mode", "Test mode", "mdi:test-tube", ",\"entity_category\":\"diagnostic\"", false},
     {"binary_sensor", "on_bike", "On a bike", "mdi:motorbike", "", true},
     {"binary_sensor", "siren", "Siren on", "mdi:car-emergency", "", true},
+    // Fighting and danger.
+    {"binary_sensor", "fighting", "In a fight", "mdi:sword-cross", "", false},
+    {"binary_sensor", "explosion_near", "Explosion nearby", "mdi:bomb", "", false},
+    {"sensor", "enemies", "Enemies fighting you", "mdi:account-group", ",\"state_class\":\"measurement\"", false},
+    {"sensor", "fires_near", "Fires nearby", "mdi:fire", ",\"state_class\":\"measurement\"", false},
+    {"binary_sensor", "busted", "Busted", "mdi:handcuffs", "", true},
+    {"binary_sensor", "on_fire", "On fire", "mdi:fire-alert", "", false},
+    {"binary_sensor", "knocked_down", "Knocked down", "mdi:human-handsdown", "", false},
+    {"binary_sensor", "reloading", "Reloading", "mdi:reload", "", false},
+    // Driving.
+    {"sensor", "engine_health", "Engine health", "mdi:engine", ",\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\"", false},
+    {"sensor", "body_health", "Body health", "mdi:car-wrench", ",\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\"", false},
+    {"binary_sensor", "airborne", "Vehicle in the air", "mdi:car-lifted-pickup", "", false},
+    {"binary_sensor", "burnout", "Burnout", "mdi:tire", "", false},
+    {"binary_sensor", "upside_down", "Upside down", "mdi:rotate-3d-variant", "", false},
+    {"binary_sensor", "at_red_light", "At a red light", "mdi:traffic-light", "", true},
+    {"binary_sensor", "car_alarm", "Car alarm", "mdi:car-key", "", true},
+    {"sensor", "vehicle_type", "Vehicle type", "mdi:car-info",
+     ",\"device_class\":\"enum\",\"options\":[\"none\",\"car\",\"bike\",\"boat\",\"train\"]", false},
+    // The character.
+    {"binary_sensor", "sprinting", "Sprinting", "mdi:run-fast", "", false},
+    {"binary_sensor", "jumping", "Jumping", "mdi:human-handsup", "", false},
+    {"binary_sensor", "climbing", "Climbing", "mdi:stairs-up", "", false},
+    {"binary_sensor", "falling", "Falling", "mdi:arrow-down-bold", "", false},
+    {"binary_sensor", "crouching", "Crouching", "mdi:human-male-height-variant", "", true},
+    {"binary_sensor", "swimming", "Swimming", "mdi:swim", "", false},
+    {"binary_sensor", "underwater", "Underwater", "mdi:diving-scuba", "", false},
+    {"binary_sensor", "parachuting", "Parachuting", "mdi:parachute", "", false},
+    {"sensor", "height", "Height above ground", "mdi:arrow-expand-vertical",
+     ",\"unit_of_measurement\":\"m\",\"device_class\":\"distance\",\"state_class\":\"measurement\"", false},
+    {"binary_sensor", "special_ability", "Special ability", "mdi:lightning-bolt", "", false},
+    // World and screen.
+    {"binary_sensor", "indoors", "Indoors", "mdi:home", "", false},
+    {"sensor", "wind", "Wind", "mdi:weather-windy",
+     ",\"unit_of_measurement\":\"km/h\",\"device_class\":\"wind_speed\",\"state_class\":\"measurement\"", false},
+    {"sensor", "snow", "Snow", "mdi:snowflake", ",\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\"", false},
+    {"sensor", "game_weekday", "Game weekday", "mdi:calendar-week",
+     ",\"device_class\":\"enum\",\"options\":[\"monday\",\"tuesday\",\"wednesday\",\"thursday\",\"friday\",\"saturday\",\"sunday\",\"unknown\"]", false},
+    {"sensor", "game_day", "Game day of the month", "mdi:calendar", "", false},
+    {"sensor", "game_month", "Game month", "mdi:calendar-month", "", false},
+    {"binary_sensor", "cinematic_cam", "Cinematic camera", "mdi:movie-open", "", false},
+    {"binary_sensor", "screen_black", "Screen black or switching", "mdi:television-off", "", false},
+    // From newer ViceHook builds (left out on older ones).
+    {"sensor", "rpm", "Engine RPM", "mdi:gauge", ",\"unit_of_measurement\":\"rpm\",\"state_class\":\"measurement\"", false, haveEngine},
+    {"sensor", "revs", "Revs", "mdi:gauge-full", ",\"unit_of_measurement\":\"%\",\"state_class\":\"measurement\"", false, haveEngine},
+    {"sensor", "gear", "Gear", "mdi:car-shift-pattern", "", false, haveGears},
+    {"sensor", "cash", "Cash", "mdi:cash", ",\"unit_of_measurement\":\"$\",\"state_class\":\"measurement\"", false, haveMoney},
+    {"sensor", "bank", "Bank", "mdi:bank", ",\"unit_of_measurement\":\"$\",\"state_class\":\"measurement\"", false, haveMoney},
+    {"binary_sensor", "phone_open", "Phone open", "mdi:cellphone", "", false, havePhoneOpen},
+    {"binary_sensor", "phone_notification", "Phone notification", "mdi:message-badge", "", false, havePhoneBadge},
+    {"binary_sensor", "saving", "Saving", "mdi:content-save", "", false, haveSaving},
+    {"sensor", "objective", "Objective", "mdi:flag-checkered", "", false, haveObjective},
+    {"binary_sensor", "paused", "Paused", "mdi:pause-circle", "", false, havePaused},
 };
 
 std::string stateTopic() { return g_cfg.topic + "/state"; }
@@ -338,7 +681,7 @@ void publishDiscovery() {
     for (const auto& e : kEntities) {
         const std::string topic =
             g_cfg.discoveryPrefix + "/" + e.component + "/" + g_cfg.topic + "/" + e.key + "/config";
-        if (e.experimental && !g_cfg.experimental) {
+        if ((e.experimental && !g_cfg.experimental) || (e.available && !e.available())) {
             g_client->publish(topic, "", true);  // an empty retained config removes the entity
             continue;
         }
@@ -352,8 +695,8 @@ void publishDiscovery() {
 }
 
 // ---- is a newer ViceHA out? ------------------------------------------------------------------------------------------
-// Once per game start (unless check_updates=0) a thread asks GitHub for the newest release's version number. Nothing is
-// downloaded or installed: the game shows a note, the debug menu and Home Assistant (an update entity) show it, and
+// Once per game start (unless check_updates=0) a thread asks GitHub for the newest release's version number, and the
+// blueprints' newest versions (below). Nothing is downloaded or installed: the game shows a note, the debug menu and Home Assistant (an update entity) show it, and
 // ViceHA Setup does the updating.
 std::atomic<bool> g_checkDone{false};
 char g_latest[24] = "";  // written by the thread before g_checkDone
@@ -368,15 +711,16 @@ int versionCompare(const char* a, const char* b) {
 }
 bool newerOut() { return g_checkDone && g_latest[0] && versionCompare(g_latest, kVersion) > 0; }
 
-DWORD WINAPI checkThread(void* self) {
+// GET https://<host><path>: the body on 200, else "". Up to 512 KB.
+std::string httpsGet(const wchar_t* host, const wchar_t* path, const wchar_t* headers) {
     std::string body;
     if (HINTERNET s = WinHttpOpen(L"ViceHA-plugin", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
                                   WINHTTP_NO_PROXY_BYPASS, 0)) {
         WinHttpSetTimeouts(s, 5000, 5000, 5000, 10000);
-        if (HINTERNET c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0)) {
-            if (HINTERNET r = WinHttpOpenRequest(c, L"GET", L"/repos/dekiller82/ViceHA/releases/latest", nullptr,
-                                                 WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
-                if (WinHttpSendRequest(r, L"Accept: application/vnd.github+json", DWORD(-1), WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+        if (HINTERNET c = WinHttpConnect(s, host, INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+            if (HINTERNET r = WinHttpOpenRequest(c, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                 WINHTTP_FLAG_SECURE)) {
+                if (WinHttpSendRequest(r, headers, headers ? DWORD(-1) : 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
                     WinHttpReceiveResponse(r, nullptr)) {
                     DWORD code = 0, len = sizeof code;
                     WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX,
@@ -392,6 +736,83 @@ DWORD WINAPI checkThread(void* self) {
         }
         WinHttpCloseHandle(s);
     }
+    return body;
+}
+
+// ---- are the blueprints in use up to date? ---------------------------------------------------------------------------
+// Once per game start ViceHA sends "hello" on viceha/blueprints/hello. Every switched-on automation made from a ViceHA
+// blueprint (version 2 or newer) answers on viceha/blueprints/version with its blueprint's name and version. The newest
+// versions are in blueprints/versions.txt on GitHub (read with the update check). A blueprint in use that is older is
+// named in a note in game and in the debug menu; re-importing it in Home Assistant is the update.
+constexpr const char* kBlueprintHello = "viceha/blueprints/hello";
+constexpr const char* kBlueprintVersion = "viceha/blueprints/version";
+constexpr uint64_t kBlueprintWaitMs = 20000;  // how long answers are collected after the hello
+
+struct Blueprint {
+    std::string key, name;
+    int latest = 0;  // from GitHub; 0: not in the list
+    int used = 0;    // the highest version an automation answered with; 0: no answer
+};
+std::vector<Blueprint> g_blueprints;  // the list from GitHub: written by the thread before g_checkDone
+uint64_t g_helloAt = 0;               // when the hello went out (0: not yet)
+bool g_blueprintsSaid = false;
+
+// versions.txt: "<file name> <version> <name>" a line; # starts a comment.
+std::vector<Blueprint> parseBlueprintList(const std::string& text) {
+    std::vector<Blueprint> list;
+    size_t at = 0;
+    while (at < text.size() && list.size() < 64) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        char key[48] = "";
+        int version = 0, used = 0;
+        if (sscanf(line.c_str(), "%47[a-z0-9_] %d %n", key, &version, &used) < 2 || version <= 0 || !used) continue;
+        list.push_back({key, line.substr(size_t(used)).substr(0, 60), version, 0});
+    }
+    return list;
+}
+
+// An automation's answer: {"blueprint": "lights", "version": 2}. Only known names count.
+void onBlueprintAnswer(const std::string& payload) {
+    const size_t b = payload.find("\"blueprint\""), v = payload.find("\"version\"");
+    if (b == std::string::npos || v == std::string::npos) return;
+    const size_t q1 = payload.find('"', payload.find(':', b) + 1), q2 = payload.find('"', q1 + 1);
+    if (q1 == std::string::npos || q2 == std::string::npos) return;
+    const std::string key = payload.substr(q1 + 1, q2 - q1 - 1);
+    const int version = atoi(payload.c_str() + payload.find(':', v) + 1);
+    if (!g_checkDone || version <= 0) return;  // the list is read before the hello goes out
+    for (auto& bp : g_blueprints)
+        if (bp.key == key) bp.used = std::max(bp.used, version);
+}
+
+std::string outdatedBlueprints() {
+    std::string names;
+    for (const auto& bp : g_blueprints)
+        if (bp.used && bp.used < bp.latest) names += (names.empty() ? "" : ", ") + bp.name;
+    return names;
+}
+
+DWORD WINAPI checkThread(void* self) {
+#ifdef VICEHA_OFFLINE_TEST  // offline test builds only: no network, the blueprint list from a local file
+    {
+        std::string text;
+        if (FILE* f = fopen(getenv("VICEHA_TEST_BLUEPRINTS") ? getenv("VICEHA_TEST_BLUEPRINTS") : "", "rb")) {
+            char buf[4096];
+            for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            fclose(f);
+        }
+        g_blueprints = parseBlueprintList(text);
+        if (const char* v = getenv("VICEHA_TEST_LATEST")) snprintf(g_latest, sizeof g_latest, "%s", v);
+        g_checkDone = true;
+        FreeLibraryAndExitThread(HMODULE(self), 0);
+    }
+#endif
+    const std::string body =
+        httpsGet(L"api.github.com", L"/repos/dekiller82/ViceHA/releases/latest", L"Accept: application/vnd.github+json");
     // "tag_name": "v1.2.3": only digits and dots are taken.
     const size_t k = body.find("\"tag_name\"");
     if (k != std::string::npos) {
@@ -404,6 +825,8 @@ DWORD WINAPI checkThread(void* self) {
         }
         if (std::count(v.begin(), v.end(), '.') == 2) memcpy(g_latest, v.c_str(), v.size() + 1);
     }
+    g_blueprints = parseBlueprintList(
+        httpsGet(L"raw.githubusercontent.com", L"/dekiller82/ViceHA/main/blueprints/versions.txt", nullptr));
     g_checkDone = true;
     FreeLibraryAndExitThread(HMODULE(self), 0);  // the reference taken in startCheck: a plugin reload waits for us
 }
@@ -626,7 +1049,7 @@ void drawDebug(const GameState& live, const GameState& sent) {
     blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
     const float x = 0.70f, w = 0.28f, top = 0.12f, rowH = 0.030f, text = 0.020f;
     const uint32_t bg = 0x0E1116E6, accent = 0x18BCF2FF, dim = 0x9AA4B2FF, white = 0xF2F5F8FF, warn = 0xFFB020FF;
-    const float h = 0.075f + rowH * RCount + 0.135f;
+    const float h = 0.075f + rowH * RCount + 0.135f + 0.088f;
     drawRect(x, top, w, h, bg);
     drawRect(x, top, w, 0.045f, accent);
     drawText("ViceHA debug", x + 0.012f, top + 0.010f, 0.024f, 0x0E1116FF, 0);
@@ -666,6 +1089,45 @@ void drawDebug(const GameState& live, const GameState& sent) {
              live.weatherKind.c_str(), live.rain, live.inWater ? ", in water" : "");
     drawText(line, x + 0.012f, y, 0.015f, dim, 0);
     y += 0.022f;
+    {  // which of the newer values are on now: to see which ones this game answers
+        std::string on;
+        const std::pair<bool, const char*> flags[] = {
+            {live.fighting, "fight"}, {live.explosionNear, "explosion"}, {live.busted, "busted"}, {live.onFire, "on fire"},
+            {live.knockedDown, "down"}, {live.reloading, "reload"}, {live.airborne, "air"}, {live.burnout, "burnout"},
+            {live.upsideDown, "upside down"}, {live.atRedLight, "red light"}, {live.carAlarm, "alarm"},
+            {live.sprinting, "sprint"}, {live.jumping, "jump"}, {live.climbing, "climb"}, {live.falling, "fall"},
+            {live.crouching, "crouch"}, {live.swimming, "swim"}, {live.underwater, "underwater"},
+            {live.parachuting, "parachute"}, {live.specialAbility, "ability"}, {live.indoors, "indoors"},
+            {live.cinematicCam, "cinematic"}, {live.screenBlack, "black screen"}};
+        for (const auto& f : flags)
+            if (f.first) on += std::string(on.empty() ? "" : ", ") + f.second;
+        snprintf(line, sizeof line, "Extra: %s", on.empty() ? "nothing on" : on.c_str());
+        drawText(line, x + 0.012f, y, 0.015f, dim, 0);
+        y += 0.022f;
+        snprintf(line, sizeof line, "Extra: %s, engine %d%%, body %d%%, %d m up", live.vehicleType.c_str(),
+                 live.engineHealth, live.bodyHealth, live.heightM);
+        drawText(line, x + 0.012f, y, 0.015f, dim, 0);
+        y += 0.022f;
+        snprintf(line, sizeof line, "Extra: %d enemies, %d fires, wind %d km/h, %s %d/%d", live.enemies, live.firesNear,
+                 live.windKmh, live.weekday.c_str(), live.day, live.month);
+        drawText(line, x + 0.012f, y, 0.015f, dim, 0);
+        y += 0.022f;
+    }
+    {
+        std::string bp;
+        if (!g_cfg.checkUpdates) bp = "Blueprints: not checked (check_updates=0)";
+        else if (!g_helloAt) bp = "Blueprints: not asked yet";
+        else if (!g_blueprintsSaid) bp = "Blueprints: waiting for answers...";
+        else if (const std::string old = outdatedBlueprints(); !old.empty()) bp = "Blueprints: update " + old;
+        else {
+            int n = 0;
+            for (const auto& b : g_blueprints) n += b.used ? 1 : 0;
+            bp = n ? "Blueprints: " + std::to_string(n) + " in use, all up to date" : "Blueprints: none answered";
+        }
+        if (bp.size() > 70) bp = bp.substr(0, 67) + "...";
+        drawText(bp.c_str(), x + 0.012f, y, 0.015f, bp.find("update ") != std::string::npos ? warn : dim, 0);
+        y += 0.022f;
+    }
     snprintf(line, sizeof line, "Sent to Home Assistant: %llu update%s, now %s values", (unsigned long long)g_dbg.sentCount,
              g_dbg.sentCount == 1 ? "" : "s", sent.testMode ? "TEST" : "game");
     drawText(line, x + 0.012f, y, 0.015f, sent.testMode ? warn : dim, 0);
@@ -673,6 +1135,89 @@ void drawDebug(const GameState& live, const GameState& sent) {
     const char* help = "Up/Down choose   Left/Right change   Enter do   Esc close";
     if (GetTickCount64() < g_dbg.noteUntil) drawText(g_dbg.lastNote.c_str(), x + 0.012f, y, 0.016f, accent, 0);
     else drawText(help, x + 0.012f, y, 0.014f, dim, 0);
+}
+
+// ---- a "ViceHA" row in the game's pause menu (ViceHook 0.28.1 or newer) ---------------------------------------------
+// Picking it opens the game's own page with ViceHA's status. The page's text is set when the row is added, so a changed
+// status puts the row in again (it gets the same place: ViceHook gives a row the first free one).
+std::mutex g_rowLock;
+int g_rowId = 0;
+std::string g_rowText;
+void rowPicked(int, void*) {}  // the page is all it does
+void setPauseRow(std::string text) {
+    if (!g_opt.pauseRowAdd || !g_opt.pauseRowRemove) return;
+    for (char& c : text)
+        if (uint8_t(c) < 0x20) c = ' ';  // one line, no control characters
+    if (text.size() > 500) text.resize(500);
+    std::lock_guard<std::mutex> lock(g_rowLock);
+    if (g_rowId && text == g_rowText) return;
+    if (g_rowId) g_opt.pauseRowRemove(g_rowId);
+    g_rowId = g_opt.pauseRowAdd("ViceHA", text.c_str(), rowPicked, nullptr);
+    g_rowText = text;
+}
+std::string statusText() {
+    std::string t = std::string("ViceHA ") + kVersion + ". ";
+    if (g_cfg.host.empty()) t += "No MQTT broker set: run ViceHA Setup, or fill in ViceHA.ini in the mods folder.";
+    else if (g_client && g_client->connected()) t += "Connected to Home Assistant (" + g_cfg.host + ":" + std::to_string(g_cfg.port) + ").";
+    else if (g_failingSince) t += "Can't reach the MQTT broker " + g_cfg.host + ":" + std::to_string(g_cfg.port) + ": " +
+                                 (g_client ? g_client->lastError() : std::string()) + ".";
+    else t += "Connecting to " + g_cfg.host + ":" + std::to_string(g_cfg.port) + "...";
+    if (newerOut()) t += std::string(" ViceHA ") + g_latest + " is out: run ViceHA Setup to update.";
+    if (g_blueprintsSaid) {
+        const std::string old = outdatedBlueprints();
+        std::string used;
+        for (const auto& bp : g_blueprints)
+            if (bp.used) used += (used.empty() ? "" : ", ") + bp.name;
+        if (!old.empty()) t += " Newer blueprints: " + old + ". Re-import them in Home Assistant (Settings > Automations > Blueprints).";
+        else if (!used.empty()) t += " Blueprints up to date: " + used + ".";
+    }
+    if (g_cfg.experimental) t += " Experimental values are on.";
+    t += " Debug menu: F" + std::to_string(g_cfg.debugKey - VK_F1 + 1) + ".";
+    return t;
+}
+
+// ---- the pause watch -------------------------------------------------------------------------------------------------
+// The game's pause menu holds every plugin script, ViceHA's too, so while it is open nothing above runs: no values, and
+// no MQTT pings (after about 45 s the broker would take the game for closed). A thread of its own notices that the
+// script stopped ticking, says "paused" once, and keeps the connection alive until the script runs again. g_net keeps the
+// thread and the script off the MQTT client at the same time. Needs unloadHandlerRegister (ViceHook 0.10.0): the thread
+// must end before a plugin reload unloads ViceHA.
+std::recursive_mutex g_net;
+std::atomic<uint64_t> g_lastTick{0};
+std::atomic<bool> g_stopWatch{false};
+bool g_pausedSent = false;  // under g_net
+std::string g_lastJson;     // the last state the script made, under g_net
+constexpr uint64_t kPauseAfterMs = 1500;
+
+DWORD WINAPI watchThread(void* self) {
+    while (!g_stopWatch) {
+        Sleep(250);
+        const uint64_t t = g_lastTick;
+        if (!t || GetTickCount64() - t < kPauseAfterMs || g_stopWatch) continue;
+        std::lock_guard<std::recursive_mutex> lock(g_net);
+        const uint64_t now = GetTickCount64();
+        if (now - g_lastTick < kPauseAfterMs) continue;  // the script ran again meanwhile
+        g_client->poll(now);
+        if (!g_pausedSent && g_client->connected() && !g_lastJson.empty()) {
+            std::string j = g_lastJson;
+            const size_t at = j.find("\"paused\":\"OFF\"");
+            if (at != std::string::npos) j.replace(at, 14, "\"paused\":\"ON\"");
+            if (g_client->publish(stateTopic(), j, true)) {
+                g_pausedSent = true;
+                g_lastSent = j;
+            }
+        }
+    }
+    FreeLibraryAndExitThread(HMODULE(self), 0);
+}
+void stopWatch() { g_stopWatch = true; }  // before a reload; the thread ends within 250 ms, then lets the DLL go
+void startWatch() {
+    if (!g_opt.unloadHandlerRegister) return;
+    HMODULE self = nullptr;  // the thread keeps ViceHA loaded until it has ended
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&watchThread), &self)) return;
+    g_opt.unloadHandlerRegister(g_module, stopWatch);
+    if (HANDLE t = CreateThread(nullptr, 0, watchThread, self, 0, nullptr)) CloseHandle(t);
+    else FreeLibrary(self);
 }
 
 // ---- the script -----------------------------------------------------------------------------------------------------
@@ -707,6 +1252,10 @@ void setupClient() {
     };
     g_client->onMessage = [](const std::string& topic, const std::string& payload) {
         // Home Assistant restarted: it asks every device to say itself again.
+        if (topic == kBlueprintVersion) {
+            onBlueprintAnswer(payload);
+            return;
+        }
         if (topic == g_cfg.discoveryPrefix + "/status" && payload == "online") {
             publishDiscovery();
             g_client->publish(statusTopic(), "online", true);
@@ -714,21 +1263,58 @@ void setupClient() {
         }
     };
     g_client->subscribe(g_cfg.discoveryPrefix + "/status");
+    if (g_cfg.checkUpdates) g_client->subscribe(kBlueprintVersion);
     g_client->configure(o);
 }
 
 void scriptMain() {
     const bool configured = loadConfig();
     checkNatives();
+    loadOptional();
+    if (g_opt.gameFieldInfo) {
+        // The vehicle fields are found in the game's code the first time they're asked for: say once what this build has.
+        char why[256];
+        g_opt.engine = g_opt.gameFieldInfo("vehicle.engine.speed", why, sizeof why) == 1 &&
+                       g_opt.gameFieldInfo("vehicle.engine.redline_speed", why, sizeof why) == 1;
+        g_opt.gears = g_opt.gameFieldInfo("vehicle.gearbox.current_gear", why, sizeof why) == 1 &&
+                      g_opt.gameFieldInfo("vehicle.gearbox.reverse_gear", why, sizeof why) == 1 &&
+                      g_opt.gameFieldInfo("vehicle.gearbox.first_forward_gear", why, sizeof why) == 1;
+    }
+    {
+        std::string have, lack;
+        auto say = [&](bool ok, const char* what) {
+            std::string& list = ok ? have : lack;
+            list += (list.empty() ? "" : ", ") + std::string(what);
+        };
+        say(haveEngine(), "RPM");
+        say(haveGears(), "gear");
+        say(haveMoney(), "money");
+        say(havePhoneOpen(), "phone open");
+        say(havePhoneBadge(), "phone notification");
+        say(haveSaving(), "saving");
+        say(haveObjective(), "objective");
+        say(g_opt.pauseRowAdd != nullptr, "pause menu row");
+        say(havePaused(), "paused");
+        log("from this ViceHook: " + (have.empty() ? std::string("none") : have) +
+            (lack.empty() ? "" : "; needs a newer ViceHook: " + lack));
+    }
     log(std::string("version ") + kVersion + (configured ? ", broker " + g_cfg.host + ":" + std::to_string(g_cfg.port) : ", no broker set"));
     if (!configured) notify("no MQTT broker set: run the ViceHA installer, or fill in ViceHA.ini next to ViceHA.asi");
     setupClient();  // with no host it stays idle, and the debug menu still works
     if (g_cfg.checkUpdates) startCheck();
+    startWatch();
     bool checkSeen = false;
     uint64_t nextRead = 0;
     GameState state;
     for (;;) {
+        std::unique_lock<std::recursive_mutex> net(g_net);
         const uint64_t now = GetTickCount64();
+        g_lastTick = now;
+        if (g_pausedSent) {  // back from the pause menu: the next state (paused OFF) goes out at once
+            g_pausedSent = false;
+            g_lastSent.clear();
+            g_lastPublish = 0;
+        }
         if (now >= nextRead) {
             state = readGame();
             nextRead = now + uint64_t(g_cfg.updateMs);
@@ -738,9 +1324,31 @@ void scriptMain() {
             checkSeen = true;
             if (newerOut()) {
                 log(std::string("ViceHA ") + g_latest + " is out (this is " + kVersion + ")");
-                notify(std::string(g_latest) + " is out. Run ViceHA Setup to update.");
+                // ViceHook's own update check (when it's on) names ViceHA too, through ViceHA.manifest.ini: say it once.
+                const bool viceHookSays = g_opt.updatesState && g_opt.updatesState() == 1 &&
+                                          GetFileAttributesW(besideModule(L"ViceHA.manifest.ini").c_str()) != INVALID_FILE_ATTRIBUTES;
+                if (!viceHookSays) notify(std::string(g_latest) + " is out. Run ViceHA Setup to update.");
             }
             publishUpdate();
+        }
+        // The blueprints: ask once (connected, and GitHub's list read), then name the old ones once.
+        if (g_cfg.checkUpdates && checkSeen && !g_helloAt && g_client->connected() && !g_blueprints.empty()) {
+            if (g_client->publish(kBlueprintHello, "{\"plugin\":\"" + std::string(kVersion) + "\"}", false)) g_helloAt = now;
+        }
+        if (g_helloAt && !g_blueprintsSaid && now - g_helloAt >= kBlueprintWaitMs) {
+            g_blueprintsSaid = true;
+            const std::string old = outdatedBlueprints();
+            std::string used;
+            for (const auto& bp : g_blueprints)
+                if (bp.used) used += (used.empty() ? "" : ", ") + bp.key + " v" + std::to_string(bp.used);
+            log("blueprints in use: " + (used.empty() ? std::string("none answered") : used));
+            if (!old.empty()) notify("newer blueprint" + std::string(old.find(',') == std::string::npos ? "" : "s") + ": " + old +
+                                     ". Re-import in Home Assistant (Settings > Automations > Blueprints).");
+        }
+        static uint64_t nextRow = 0;
+        if (now >= nextRow) {
+            setPauseRow(statusText());
+            nextRow = now + 2000;
         }
         GameState sent = state;
         if (g_dbg.test) {
@@ -756,6 +1364,7 @@ void scriptMain() {
         }
         if (g_client->connected()) {
             const std::string j = stateJson(sent);
+            g_lastJson = j;
             if (j != g_lastSent && now - g_lastPublish >= 100) {
                 if (g_client->publish(stateTopic(), j, true)) {
                     g_lastSent = j;
@@ -767,11 +1376,19 @@ void scriptMain() {
             notify("can't connect to MQTT: " + g_client->lastError() + " (see ViceHook.log)");
             g_failShown = true;
         }
+        net.unlock();  // never held across a wait: the watch thread takes it while the script is held
         WAIT(g_dbg.open ? 0 : std::min(50, g_cfg.updateMs));  // the menu is drawn every frame
     }
 }
 
 }  // namespace
+
+// ViceHook (0.9.1 and newer) calls this right after it loads ViceHA. The pause menu reads its rows when it first opens
+// in a run, so the row is put in here, before that, and gets the real status once the script runs. No natives here.
+extern "C" __declspec(dllexport) void ViceHookOnLoad() {
+    loadOptional();
+    setPauseRow(std::string("ViceHA ") + kVersion + ". Starting...");
+}
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     switch (reason) {

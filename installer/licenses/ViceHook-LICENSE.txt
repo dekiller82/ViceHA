@@ -1,4 +1,4 @@
-ViceHook.dll is built from ViceHook v0.9.0 (https://github.com/0x000NULL/vicehook), unchanged.
+ViceHook.dll is built from ViceHook v0.28.1 (https://github.com/0x000NULL/vicehook), unchanged.
 It contains MinHook (https://github.com/TsudaKageyu/minhook). Both licences follow.
 
 ==================== ViceHook ====================

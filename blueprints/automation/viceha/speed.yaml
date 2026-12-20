@@ -4,6 +4,8 @@ blueprint:
     While you drive in GTA VI (ViceHA plugin), your lights go from a calm color
     to a hot one, and brighter, the faster you go. When you get out, they go
     back as they were.
+
+    Blueprint version 2.
   domain: automation
   author: ViceHA
   source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/speed.yaml
@@ -118,6 +120,11 @@ variables:
   scene_name: "viceha_{{ this.entity_id.split('.')[1] }}"
 
 triggers:
+  # ViceHA asks once per game start which blueprints (and versions) are in use, to say in game when one has an
+  # update. Only this blueprint's name and version are sent back.
+  - trigger: mqtt
+    topic: viceha/blueprints/hello
+    id: viceha_hello
   - trigger: state
     entity_id: !input vehicle_sensor
     from: "off"
@@ -129,6 +136,16 @@ triggers:
     id: "out"
 
 actions:
+  - if:
+      - condition: trigger
+        id: viceha_hello
+    then:
+      - action: mqtt.publish
+        continue_on_error: true
+        data:
+          topic: viceha/blueprints/version
+          payload: '{"blueprint": "speed", "version": 2}'
+      - stop: Told ViceHA this blueprint's version
   - if:
       - condition: trigger
         id: "in"

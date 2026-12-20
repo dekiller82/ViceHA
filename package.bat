@@ -1,6 +1,6 @@
 @echo off
 rem Builds ViceHA.asi and makes release\ViceHA-<version>.zip, the manual install: a mods folder ready to copy
-rem (ViceHA.asi, ViceHA.ini, and ViceHook.dll when dist\ViceHook.dll was built by build-all.bat), the blueprints and
+rem (ViceHA.asi, ViceHA.manifest.ini, ViceHA.ini, and ViceHook.dll when dist\ViceHook.dll was built by build-all.bat), the blueprints and
 rem INSTALL.txt.
 setlocal
 cd /d "%~dp0"
@@ -11,6 +11,15 @@ if exist "%OUT%" rmdir /s /q "%OUT%"
 mkdir "%OUT%\mods" || exit /b 1
 mkdir "%OUT%\blueprints" || exit /b 1
 copy /y build\ViceHA.asi "%OUT%\mods\" >nul || exit /b 1
+rem ViceHA.manifest.ini (read by ViceHook 0.21.0 and newer): the same text ViceHA Setup writes (installer\src\install.rs).
+> "%OUT%\mods\ViceHA.manifest.ini" (
+  echo ; Read by ViceHook ^(0.21.0 and newer^). Written by ViceHA Setup.
+  echo [plugin]
+  echo min_vicehook = 0.9.0
+  echo version = %VER%
+  echo github = dekiller82/ViceHA
+  echo asset = ViceHA-Setup.exe
+) || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\ini-template.ps1" -Cpp "%~dp0src\viceha.cpp" -Out "%OUT%\mods\ViceHA.ini" || exit /b 1
 if exist dist\ViceHook.dll (
   copy /y dist\ViceHook.dll "%OUT%\mods\" >nul

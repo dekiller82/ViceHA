@@ -352,12 +352,14 @@ void Client::handlePacket(uint8_t type, const std::string& body) {
         status_ = Status::Connected;
         backoffMs_ = 2000;
         error_.clear();
-        if (!subTopic_.empty()) {
+        if (!subTopics_.empty()) {  // one SUBSCRIBE for all of them
             std::string b;
             putU16(b, packetId_++);
             if (!packetId_) packetId_ = 1;
-            putStr(b, subTopic_);
-            b += char(0);  // QoS 0
+            for (const auto& t : subTopics_) {
+                putStr(b, t);
+                b += char(0);  // QoS 0
+            }
             queuePacket(0x82, b);
         }
         if (onConnected) onConnected();

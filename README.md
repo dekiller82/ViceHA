@@ -21,9 +21,33 @@ Story mode, offline. Runs wherever ViceHook runs (VODKA, larp and its forks, VIc
 | Weather, Weather type | e.g. "Thunderstorm", and one of clear, cloudy, fog, rain, storm |
 | Rain | % |
 | In game | off on loading screens |
-| On a bike, Siren on | only with `experimental=1` (less well known game functions) |
+| In a fight, Explosion nearby, On fire, Knocked down, Reloading | on / off |
+| Enemies fighting you, Fires nearby | how many |
+| Engine health, Body health | % of the vehicle you're in |
+| Vehicle in the air, Burnout, Upside down | on / off |
+| Vehicle type | none, car, bike, boat or train |
+| Sprinting, Jumping, Climbing, Falling, Swimming, Underwater, Parachuting, Special ability | on / off |
+| Height above ground | m |
+| Indoors, Cinematic camera, Screen black or switching | on / off |
+| Wind, Snow | km/h, % |
+| Game weekday, Game day of the month, Game month | the in-game date |
+| Engine RPM, Revs, Gear * | the car's revs (Revs is % of the redline), and R, N, 1, 2... |
+| Cash, Bank * | the wallet, and BuckMe checking plus Family Savings |
+| Phone open, Phone notification * | on / off (the notification is known once you've opened the phone) |
+| Saving * | on while the game autosaves |
+| Objective * | the objective line at the bottom of the screen |
+| Paused * | on while the pause menu is open (ViceHook 0.10.0 or newer) |
+| On a bike, Siren on, Busted, At a red light, Car alarm, Crouching | only with `experimental=1` (less well known game functions) |
+
+\* Needs a newer ViceHook (0.14.0 for money and the objective, 0.28.1 for RPM and gear; Setup brings 0.28.1). On an older
+ViceHook these entities are left out, and ViceHook.log says which.
 
 The device shows as unavailable while the game isn't running.
+
+### In the pause menu
+
+With ViceHook 0.28.1 or newer, the game's pause menu has a **ViceHA** row below Settings. Pick it to see whether
+ViceHA is connected to Home Assistant, whether a newer ViceHA or newer blueprints are out, and the debug menu's key.
 
 ## Install
 
@@ -38,7 +62,8 @@ You need an **MQTT broker** that Home Assistant uses: Settings > Apps > Mosquitt
    - Best is a Home Assistant user just for this: Settings > People > Users > Add user.
    - **Add the device** puts the GTA VI device and its entities in Home Assistant right away, without the game, so you
      can set up effects before you play. (Without it, the device appears the first time the game runs, and stays.)
-4. **Install:** puts `ViceHook.dll` (if you don't have one yet), `ViceHA.asi` and `ViceHA.ini` in the mods folder.
+4. **Install:** puts `ViceHook.dll` (if you don't have one yet), `ViceHA.asi`, `ViceHA.manifest.ini` and `ViceHA.ini`
+   in the mods folder.
    - A file it replaces is moved to `mods\ViceHA-backup\<time>\`, never deleted. **Uninstall** works the same way.
    - If Kerosene or another mod already put a ViceHook there, yours is kept unless you tick "replace".
 5. Start the game. "ViceHA: connected to Home Assistant" appears in the corner, and Settings > Devices & services >
@@ -59,6 +84,9 @@ which is where Setup opens once ViceHA is installed. It also shows what's instal
 ViceHA itself tells you about new versions too: once per game start it asks GitHub for the newest version number (nothing
 is downloaded), then shows a note in game, shows it in the debug menu's title, and adds a **ViceHA** update entity to
 Home Assistant, listed under Settings > Updates. Turn this off in Setup (More settings) or with `check_updates=0`.
+
+Setup also puts `ViceHA.manifest.ini` beside `ViceHA.asi`. With it, ViceHook's own update check (ViceHook 0.21.0 and
+newer, off until you turn it on) lists ViceHA too; ViceHA then leaves the in-game note to ViceHook, so you get one.
 
 ### Without the exe
 
@@ -92,13 +120,24 @@ their colours:
 |---|---|
 | **Wasted** | Dark red when you die |
 | **Police** | Red/blue flashing while wanted, faster with more stars, a green flash when you lose them |
+| **On fire** * | A slow orange pulse while you burn |
 | **Low health** | A slow red pulse below a health you choose |
 | **Underwater** | A slow blue-green wave while you're in the water |
+| **Cinematic camera** * | Keeps the colour and dims while the cinematic camera shows, in the daytime only |
+| **In the air** * | Sky blue while parachuting or high above the ground |
+| **Damaged car** * | Amber, then deep red, as your engine wears down |
 | **Driving** | While you drive: calm blue when slow, hot red and bright at top speed |
+| **Indoors** * | A room white inside buildings (you pick how warm), instead of the sky or the weather |
 | **Weather** | Lightning flashes in a thunderstorm, a tint for rain and fog |
 | **Time of day** | Sunrise, white daylight (you pick how cold), sunset, dim blue night, fading with the in-game clock, when nothing else shows |
 
-When several apply, the one highest in this list shows. Before the first effect starts, your lights are remembered
+When several apply, the one highest in this list shows. On top of that, three **short flashes** * can each be ticked:
+a warm flash for an explosion near you, brighter lights while your car is in the air for over a second, and a blue
+flash when you're busted (that one needs `experimental=1`). And **Black screens** * holds the lights still during fades
+to black and character switches. **Pause menu** * fades the lights back to how they were before the game while you're
+in the pause menu, and the effects carry on when you play again. When you quit the game, the lights always go back.
+
+\* New in ViceHA 0.4.0, off until you tick it. Before the first effect starts, your lights are remembered
 once; when no effect applies any more (or the game closes), they go back to exactly that, light by light (light groups
 work). The game sensors are filled in already.
 
@@ -179,7 +218,7 @@ ViceHA writes its lines to `ViceHook.log` (next to `ViceHook.dll`); search it fo
   needs Git and Rust.
 - `publish.bat`: runs `build-all.bat` and publishes GitHub release `v<version>` with those files (needs the GitHub CLI).
   The version is `kVersion` in `src/viceha.cpp` and must match `installer/Cargo.toml`; the release text is
-  `docs/release-notes/<version>.md`. It builds `ViceHook.dll` from ViceHook's own source, pinned to v0.9.0 (commit c4f3532), so Setup
+  `docs/release-notes/<version>.md`. It builds `ViceHook.dll` from ViceHook's own source, pinned to v0.28.1 (commit ee5d52a), so Setup
   only carries files built from source.
 
 The installer is in `installer/` (Rust, egui); `cargo test` there tests install, update, backup and uninstall in a temp

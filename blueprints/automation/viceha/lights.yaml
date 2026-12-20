@@ -5,7 +5,12 @@ blueprint:
     you want. Before the first effect starts, your lights are remembered once;
     when no effect is active any more (or the game closes), they go back to
     exactly that. When several effects apply, the most important one shows:
-    Wasted, then Police, Low health, Underwater, Driving, Weather, Time of day.
+    Paused, then Wasted, Police, On fire, Low health, Underwater, Cinematic camera, In
+    the air, Damaged car, Driving, Indoors, Weather, Time of day. Explosions,
+    big jumps and getting busted give a short flash on top. The newer effects
+    need ViceHA 0.4.0 or newer and are all off until you tick them.
+
+    Blueprint version 2.
   domain: automation
   author: ViceHA
   source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/lights.yaml
@@ -328,6 +333,200 @@ blueprint:
               min: 5
               max: 100
               unit_of_measurement: "%"
+    indoors:
+      name: Indoors
+      icon: mdi:home-lightbulb
+      collapsed: true
+      input:
+        indoors_on:
+          name: Indoor light while you're inside a building
+          description: >-
+            Inside, the lights go to a room white instead of the sky or the
+            weather: softer than daylight by day, and light to see by at night.
+            White lights and color lights both show it (color lights without
+            white LEDs mix it).
+          default: false
+          selector:
+            boolean: {}
+        indoor_kelvin:
+          name: Indoor white
+          description: In Kelvin; lower is warmer.
+          default: 3000
+          selector:
+            number:
+              min: 2200
+              max: 6500
+              step: 100
+              unit_of_measurement: K
+        indoor_brightness:
+          name: Brightness
+          default: 60
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    cinema:
+      name: Cinematic camera
+      icon: mdi:movie-open
+      collapsed: true
+      input:
+        cinema_on:
+          name: Dim during the cinematic camera, in the daytime only
+          description: >-
+            While the game shows its cinematic camera (the in-car cinematic view,
+            and cutscenes if the game uses that camera for them), the lights
+            keep their color and dim. Only between 7:00 and 19:00 in-game, so
+            the room never goes dark at night.
+          default: false
+          selector:
+            boolean: {}
+        cinema_brightness:
+          name: Brightness
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    car_damage:
+      name: Damaged car
+      icon: mdi:car-wrench
+      collapsed: true
+      input:
+        damage_on:
+          name: Amber, then red, when your car's engine is badly damaged
+          description: >-
+            One slow change as the engine wears down: amber at the level below,
+            deep red when it's about to die. Shows instead of Driving.
+          default: false
+          selector:
+            boolean: {}
+        damage_threshold:
+          name: Start below this engine health
+          default: 40
+          selector:
+            number:
+              min: 10
+              max: 90
+              unit_of_measurement: "%"
+        damage_brightness:
+          name: Brightness
+          default: 70
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    flying:
+      name: In the air
+      icon: mdi:parachute
+      collapsed: true
+      input:
+        air_on:
+          name: Sky blue while parachuting or high above the ground
+          default: false
+          selector:
+            boolean: {}
+        air_height:
+          name: High from
+          default: 50
+          selector:
+            number:
+              min: 10
+              max: 500
+              step: 10
+              unit_of_measurement: m
+        air_color:
+          name: Color
+          default: [110, 180, 255]
+          selector:
+            color_rgb: {}
+        air_brightness:
+          name: Brightness
+          default: 70
+          selector:
+            number:
+              min: 1
+              max: 100
+              unit_of_measurement: "%"
+    on_fire:
+      name: On fire
+      icon: mdi:fire
+      collapsed: true
+      input:
+        fire_on:
+          name: A slow orange pulse while you're on fire
+          default: false
+          selector:
+            boolean: {}
+        fire_color:
+          name: Color
+          default: [255, 80, 0]
+          selector:
+            color_rgb: {}
+    moments:
+      name: Short flashes
+      icon: mdi:flash
+      collapsed: true
+      description: >-
+        One short flash on top of whatever shows, then back to it. Never more
+        than one at a time.
+      input:
+        explosion_on:
+          name: A warm flash when something explodes near you
+          default: false
+          selector:
+            boolean: {}
+        explosion_gap:
+          name: Quiet time between explosion flashes
+          description: A new flash only after this long without explosions.
+          default: 10
+          selector:
+            number:
+              min: 3
+              max: 60
+              unit_of_measurement: s
+        jump_on:
+          name: Brighter while your car is in the air for over a second
+          description: Small bumps do nothing. Back to normal when you land.
+          default: false
+          selector:
+            boolean: {}
+        busted_on:
+          name: One blue flash when you're busted
+          description: >-
+            Uses ViceHA's experimental Busted sensor: needs experimental=1 in
+            ViceHA.ini, and may not work in every game version.
+          default: false
+          selector:
+            boolean: {}
+    pause_menu:
+      name: Pause menu
+      icon: mdi:pause-circle
+      collapsed: true
+      input:
+        paused_on:
+          name: Your own lights while the game is paused
+          description: >-
+            In the pause menu the lights fade back to how they were before the game started, and when you carry on
+            playing the effects come back. Needs ViceHA 0.4.0 and ViceHook 0.10.0 or newer (the Paused sensor).
+          default: false
+          selector:
+            boolean: {}
+    black_screen:
+      name: Black screens
+      icon: mdi:television-off
+      collapsed: true
+      input:
+        pause_on:
+          name: Hold the lights still while the screen is black or switching
+          description: >-
+            During fades to black and character switches the game's values can
+            jump around; with this the lights wait until the picture is back.
+          default: false
+          selector:
+            boolean: {}
     sensors:
       name: Game sensors
       icon: mdi:gamepad-variant
@@ -399,11 +598,101 @@ blueprint:
             entity:
               filter:
                 - domain: sensor
+        indoors_sensor:
+          name: Indoors
+          default: binary_sensor.viceha_indoors
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        cinema_sensor:
+          name: Cinematic camera
+          default: binary_sensor.viceha_cinematic_cam
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        engine_sensor:
+          name: Engine health
+          default: sensor.viceha_engine_health
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        height_sensor:
+          name: Height above ground
+          default: sensor.viceha_height
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+        parachute_sensor:
+          name: Parachuting
+          default: binary_sensor.viceha_parachuting
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        fire_sensor:
+          name: On fire
+          default: binary_sensor.viceha_on_fire
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        explosion_sensor:
+          name: Explosion nearby
+          default: binary_sensor.viceha_explosion_near
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        airborne_sensor:
+          name: Vehicle in the air
+          default: binary_sensor.viceha_airborne
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        busted_sensor:
+          name: Busted
+          default: binary_sensor.viceha_busted
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        paused_sensor:
+          name: Paused
+          default: binary_sensor.viceha_paused
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
+        black_sensor:
+          name: Screen black or switching
+          default: binary_sensor.viceha_screen_black
+          selector:
+            entity:
+              filter:
+                - domain: binary_sensor
 
 mode: restart
 max_exceeded: silent
 
+# For the template triggers below (they can't see `variables`).
+trigger_variables:
+  t_vehicle: !input vehicle_sensor
+  t_engine: !input engine_sensor
+  t_height: !input height_sensor
+  t_damage_threshold: !input damage_threshold
+  t_air_height: !input air_height
+
 triggers:
+  # ViceHA asks once per game start which blueprints (and versions) are in use, to say in game when one has an
+  # update. Only this blueprint's name and version are sent back.
+  - trigger: mqtt
+    topic: viceha/blueprints/hello
+    id: viceha_hello
   - trigger: state
     entity_id: !input wanted_sensor
     to: ~
@@ -418,6 +707,67 @@ triggers:
       - !input hour_sensor
     to: ~
     id: other
+  # The newer effects: each trigger id says which effect it is for, so one that's off never touches the lights
+  # (see conditions).
+  - trigger: state
+    entity_id: !input indoors_sensor
+    to: ~
+    id: indoors
+  - trigger: state
+    entity_id: !input cinema_sensor
+    to: ~
+    id: cinema
+  - trigger: state
+    entity_id: !input fire_sensor
+    to: ~
+    id: fire
+  - trigger: state
+    entity_id: !input parachute_sensor
+    to: ~
+    id: air
+  # Fire once when the height or the engine crosses its level, not on every reading.
+  - trigger: template
+    value_template: "{{ states(t_height) | float(0) >= t_air_height }}"
+    id: air
+  - trigger: template
+    value_template: "{{ states(t_height) | float(0) < t_air_height }}"
+    id: air
+  - trigger: template
+    value_template: "{{ is_state(t_vehicle, 'on') and states(t_engine) | float(100) < t_damage_threshold }}"
+    id: damage
+  - trigger: template
+    value_template: "{{ states(t_engine) | float(100) >= t_damage_threshold }}"
+    id: damage
+  - trigger: state
+    entity_id: !input explosion_sensor
+    from: "off"
+    to: "on"
+    id: explosion
+  - trigger: state
+    entity_id: !input airborne_sensor
+    from: "off"
+    to: "on"
+    for:
+      seconds: 1
+    id: jump
+  - trigger: state
+    entity_id: !input airborne_sensor
+    from: "on"
+    to: "off"
+    id: landed
+  - trigger: state
+    entity_id: !input busted_sensor
+    from: "off"
+    to: "on"
+    id: busted
+  - trigger: state
+    entity_id: !input black_sensor
+    to: ~
+    id: black
+  - trigger: state
+    entity_id: !input paused_sensor
+    to: ~
+    id: paused
 
 variables:
   picked: !input lights
@@ -474,6 +824,35 @@ variables:
   tod_on: !input tod_on
   tod_brightness: !input tod_brightness
   tod_day_kelvin: !input tod_day_kelvin
+  indoors_sensor: !input indoors_sensor
+  cinema_sensor: !input cinema_sensor
+  engine_sensor: !input engine_sensor
+  height_sensor: !input height_sensor
+  parachute_sensor: !input parachute_sensor
+  fire_sensor: !input fire_sensor
+  airborne_sensor: !input airborne_sensor
+  black_sensor: !input black_sensor
+  indoors_on: !input indoors_on
+  indoor_kelvin: !input indoor_kelvin
+  indoor_brightness: !input indoor_brightness
+  cinema_on: !input cinema_on
+  cinema_brightness: !input cinema_brightness
+  damage_on: !input damage_on
+  damage_threshold: !input damage_threshold
+  damage_brightness: !input damage_brightness
+  air_on: !input air_on
+  air_height: !input air_height
+  air_color: !input air_color
+  air_brightness: !input air_brightness
+  fire_on: !input fire_on
+  fire_color: !input fire_color
+  explosion_on: !input explosion_on
+  explosion_gap: !input explosion_gap
+  jump_on: !input jump_on
+  busted_on: !input busted_on
+  pause_on: !input pause_on
+  paused_on: !input paused_on
+  paused_sensor: !input paused_sensor
 
   running: "{{ states(wanted_sensor) not in ['unavailable', 'unknown'] }}"
   stars: "{{ states(wanted_sensor) | int(0) }}"
@@ -483,13 +862,22 @@ variables:
   shown_weather: >-
     {{ (['storm'] if lightning else []) + (['rain'] if rain_tint else []) + (['fog'] if fog_tint else []) }}
   # The one effect to show now: the most important of the ticked effects that apply.
+  # "paused": the pause menu is open, show the lights as they were before the game (and keep that snapshot).
+  # "hold": the screen is black, leave the lights as they are.
   effect: >-
     {% if not running %}none
+    {% elif paused_on and is_state(paused_sensor, 'on') %}paused
+    {% elif pause_on and is_state(black_sensor, 'on') %}hold
     {% elif wasted_on and is_state(dead_sensor, 'on') %}wasted
     {% elif police_on and stars >= min_stars %}police
+    {% elif fire_on and is_state(fire_sensor, 'on') %}on_fire
     {% elif low_on and 0 < health < threshold %}low_health
     {% elif water_on and is_state(water_sensor, 'on') %}underwater
+    {% elif cinema_on and is_state(cinema_sensor, 'on') and 7 <= hour < 19 %}cinema
+    {% elif air_on and (is_state(parachute_sensor, 'on') or states(height_sensor) | float(0) >= air_height) %}air
+    {% elif damage_on and is_state(vehicle_sensor, 'on') and states(engine_sensor) | float(100) < damage_threshold %}car_damage
     {% elif speed_on and is_state(vehicle_sensor, 'on') %}driving
+    {% elif indoors_on and is_state(indoors_sensor, 'on') %}indoors
     {% elif weather_on and kind in shown_weather %}weather
     {% elif tod_on and 0 <= hour <= 23 %}time_of_day
     {% else %}none{% endif %}
@@ -500,9 +888,18 @@ variables:
   holding: "{{ states.scene | selectattr('entity_id', 'eq', scene_entity) | list | count > 0 }}"
   # The police just lost you (not: the game closed, or you died).
   lost_police: >-
-    {{ police_on and escaped_flash and trigger.id == 'wanted' and trigger.from_state is not none
+    {{ police_on and escaped_flash and trigger.id == 'wanted' and trigger.from_state is defined and trigger.from_state is not none
        and (trigger.from_state.state | int(0)) >= min_stars and trigger.to_state.state | int(-1) == 0
        and effect != 'wasted' }}
+  # The short flashes, each at most once per trigger, never during a black screen.
+  flash: >-
+    {% if effect in ['hold', 'paused'] or not running %}none
+    {% elif trigger.id == 'busted' and busted_on and effect != 'wasted' %}busted
+    {% elif trigger.id == 'explosion' and explosion_on and effect != 'wasted' and trigger.from_state is defined
+       and trigger.from_state is not none
+       and (now() - trigger.from_state.last_changed).total_seconds() >= explosion_gap %}explosion
+    {% elif trigger.id == 'jump' and jump_on and effect not in ['none', 'wasted', 'police'] %}jump
+    {% else %}none{% endif %}
   group_a: "{{ lights[::2] if lights | count > 1 else lights }}"
   group_b: "{{ lights[1::2] if lights | count > 1 else [] }}"
   # The in-game sky through the day: [hour, 'k' for white in Kelvin or 'rgb' for a colour, the value, share of the
@@ -518,11 +915,31 @@ variables:
       [21.5, 'rgb', [60, 65, 165], 0.2], [24, 'rgb', [40, 60, 160], 0.15]
     ] }}
 
+conditions:
+  - condition: template
+    value_template: >-
+      {% set id = trigger.id %}
+      {{ id in ['viceha_hello', 'wanted', 'other']
+         or (id == 'indoors' and indoors_on) or (id == 'cinema' and cinema_on) or (id == 'fire' and fire_on)
+         or (id == 'air' and air_on) or (id == 'damage' and damage_on) or (id == 'black' and pause_on)
+         or (id in ['jump', 'landed'] and jump_on) or (id == 'explosion' and explosion_on)
+         or (id == 'busted' and busted_on) or (id == 'paused' and paused_on) }}
+
 actions:
+  - if:
+      - condition: trigger
+        id: viceha_hello
+    then:
+      - action: mqtt.publish
+        continue_on_error: true
+        data:
+          topic: viceha/blueprints/version
+          payload: '{"blueprint": "lights", "version": 2}'
+      - stop: Told ViceHA this blueprint's version
   - alias: "First effect: remember the lights as they are now"
     if:
       - condition: template
-        value_template: "{{ effect != 'none' and not holding and lights | count > 0 }}"
+        value_template: "{{ (effect not in ['none', 'hold', 'paused'] or flash != 'none') and not holding and lights | count > 0 }}"
     then:
       - action: scene.create
         data:
@@ -542,6 +959,48 @@ actions:
           transition: 0
       - delay:
           milliseconds: 1500
+  - alias: "Busted: one blue flash"
+    if:
+      - condition: template
+        value_template: "{{ flash == 'busted' }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights }}"
+        data:
+          rgb_color: [0, 60, 255]
+          brightness_pct: 100
+          transition: 0
+      - delay:
+          milliseconds: 800
+  - alias: "An explosion near you: one warm flash"
+    if:
+      - condition: template
+        value_template: "{{ flash == 'explosion' }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights }}"
+        data:
+          rgb_color: [255, 170, 60]
+          brightness_pct: 100
+          transition: 0.2
+      - delay:
+          milliseconds: 400
+  - alias: "A big jump: brighter until the car lands (landing starts this again)"
+    if:
+      - condition: template
+        value_template: "{{ flash == 'jump' }}"
+    then:
+      - action: light.turn_on
+        target:
+          entity_id: "{{ lights }}"
+        data:
+          brightness_step_pct: 30
+          transition: 0.3
+      - wait_template: "{{ not is_state(airborne_sensor, 'on') }}"
+        timeout:
+          seconds: 10
   - choose:
       - alias: "No effect: back to how the lights were before the first one"
         conditions:
@@ -550,7 +1009,7 @@ actions:
         sequence:
           - if:
               - condition: template
-                value_template: "{{ holding }}"
+                value_template: "{{ states.scene | selectattr('entity_id', 'eq', scene_entity) | list | count > 0 }}"
             then:
               - action: scene.turn_on
                 target:
@@ -562,6 +1021,29 @@ actions:
                 target:
                   entity_id: "{{ scene_entity }}"
                 continue_on_error: true
+
+      - alias: "Paused: the lights as they were before the game, until you carry on"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'paused' }}"
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ holding }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: "{{ scene_entity }}"
+                data:
+                  transition: 2
+                continue_on_error: true
+
+      - alias: "Black screen: leave the lights as they are"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'hold' }}"
+        sequence:
+          - stop: The screen is black
 
       - alias: Wasted
         conditions:
@@ -616,6 +1098,35 @@ actions:
                           transition: 0
                 - delay:
                     milliseconds: "{{ step_ms }}"
+
+      - alias: "On fire: a slow orange pulse"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'on_fire' }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: template
+                  value_template: "{{ is_state(fire_sensor, 'on') }}"
+              sequence:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: "{{ fire_color }}"
+                    brightness_pct: 90
+                    transition: 1.5
+                - delay:
+                    milliseconds: 1500
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: "{{ fire_color }}"
+                    brightness_pct: 25
+                    transition: 1.5
+                - delay:
+                    milliseconds: 1500
 
       - alias: "Low health: pulse"
         conditions:
@@ -682,6 +1193,55 @@ actions:
                 - delay:
                     seconds: 3
 
+      - alias: "Cinematic camera: keep the color, dim"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'cinema' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              brightness_pct: "{{ cinema_brightness }}"
+              transition: 2
+
+      - alias: "In the air: sky blue"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'air' }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              rgb_color: "{{ air_color }}"
+              brightness_pct: "{{ air_brightness }}"
+              transition: 2
+
+      - alias: "Damaged car: amber to red as the engine dies, checked every 3 seconds"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'car_damage' }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: template
+                  value_template: >-
+                    {{ is_state(vehicle_sensor, 'on') and states(engine_sensor) | float(100) < damage_threshold }}
+              sequence:
+                - variables:
+                    # 1 at the start level, 0 with the engine dead.
+                    t: "{{ [[states(engine_sensor) | float(0) / damage_threshold, 0] | max, 1] | min }}"
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ lights }}"
+                  data:
+                    rgb_color: "{{ [255, (140 * t) | round(0) | int, 0] }}"
+                    brightness_pct: "{{ damage_brightness }}"
+                    transition: 3
+                - delay:
+                    seconds: 3
+
       - alias: "Driving: follow the speed"
         conditions:
           - condition: template
@@ -707,6 +1267,48 @@ actions:
                     transition: 1
                 - delay:
                     seconds: 1
+
+      - alias: "Indoors: a room white"
+        conditions:
+          - condition: template
+            value_template: "{{ effect == 'indoors' }}"
+        sequence:
+          # Many lights can't fade from a color to white: from a color, first fade to the same white made of
+          # color, then switch to real white (as Time of day does).
+          - variables:
+              from_color: >-
+                {{ lights | select('is_state', 'on') | map('state_attr', 'color_mode')
+                   | select('in', ['hs', 'rgb', 'xy', 'rgbw', 'rgbww']) | list | count > 0 }}
+              white_rgb: >-
+                {% set w = [[2200, [255, 147, 44]], [2700, [255, 167, 87]], [3500, [255, 196, 137]],
+                            [4000, [255, 209, 163]], [5000, [255, 228, 206]], [6500, [255, 249, 253]]] %}
+                {% set k = indoor_kelvin | int(3000) %}
+                {% set ns = namespace(lo=w[0], hi=w[0]) %}
+                {% for i in range(w | count) %}{% if w[i][0] <= k %}{% set ns.lo = w[i] %}{% set ns.hi = w[[i + 1, w | count - 1] | min] %}{% endif %}{% endfor %}
+                {% set h = ((k - ns.lo[0]) / (ns.hi[0] - ns.lo[0])) if ns.hi[0] > ns.lo[0] else 0 %}
+                {{ [(ns.lo[1][0] + (ns.hi[1][0] - ns.lo[1][0]) * h) | round(0) | int,
+                    (ns.lo[1][1] + (ns.hi[1][1] - ns.lo[1][1]) * h) | round(0) | int,
+                    (ns.lo[1][2] + (ns.hi[1][2] - ns.lo[1][2]) * h) | round(0) | int] }}
+          - if:
+              - condition: template
+                value_template: "{{ from_color }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ lights }}"
+                data:
+                  rgb_color: "{{ white_rgb }}"
+                  brightness_pct: "{{ indoor_brightness }}"
+                  transition: 3
+              - delay:
+                  seconds: 3
+          - action: light.turn_on
+            target:
+              entity_id: "{{ lights }}"
+            data:
+              color_temp_kelvin: "{{ indoor_kelvin }}"
+              brightness_pct: "{{ indoor_brightness }}"
+              transition: "{{ 1 if from_color else 3 }}"
 
       - alias: "Weather: lightning, or a rain or fog tint"
         conditions:
