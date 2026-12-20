@@ -51,6 +51,7 @@ struct Search {
     done: bool,
 }
 
+#[derive(Clone)]
 enum Upd {
     Checking,
     Latest,
@@ -83,6 +84,8 @@ struct App {
     adding_device: bool,
     upd: Arc<Mutex<Upd>>,
     just_updated: bool,
+    /// Started by the old Setup after "Update": put the new files in the game as soon as it can.
+    continue_update: bool,
 }
 
 impl App {
@@ -107,6 +110,7 @@ impl App {
             adding_device: false,
             upd: Arc::new(Mutex::new(Upd::Checking)),
             just_updated: std::env::args().any(|a| a == "--updated"),
+            continue_update: std::env::args().any(|a| a == "--updated"),
         };
         update::clean_old();
         app.check_update(&cc.egui_ctx);
@@ -133,7 +137,10 @@ impl App {
         }
         // Installed already: open on the overview, with its update buttons.
         if std::env::var_os("VICEHA_SETUP_PAGE").is_none()
-            && app.found.as_ref().is_some_and(|f| install::status(&f.mods).viceha.is_some())
+            && app
+                .found
+                .as_ref()
+                .is_some_and(|f| install::status(&f.mods).viceha.is_some())
         {
             app.page = Page::Overview;
         }
@@ -191,7 +198,10 @@ impl App {
                 .color(DIM),
             );
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.adding_device, egui::Button::new("Add the device")).clicked() {
+                if ui
+                    .add_enabled(!self.adding_device, egui::Button::new("Add the device"))
+                    .clicked()
+                {
                     self.start_add_device(ctx);
                 }
                 if self.adding_device {
@@ -235,7 +245,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(format!(
-                                "Setup is updated to {VERSION}. Click \"Update ViceHA in the game\" on the Overview page to update your game too."
+                                "Setup is updated to {VERSION}. The Overview page updates your game too."
                             ))
                             .color(TEXT),
                         );
@@ -281,14 +291,17 @@ impl App {
             if let Some(s) = install::read_settings(&f.mods) {
                 self.settings = s;
             }
-            // Someone else's ViceHook (Kerosene's, for example) is kept unless they choose otherwise.
-            self.install_vicehook = !f.mods.join("ViceHook.dll").is_file();
+            // Missing or older: Setup's ViceHook goes in. A newer one, or someone else's build, is kept unless they say so.
+            self.install_vicehook = install::replace_by_default(&install::hook_state(&f.mods));
         }
     }
 
     fn start_search(&mut self, ctx: &egui::Context) {
         let s = self.search.clone();
-        *s.lock().unwrap() = Search { running: true, ..Default::default() };
+        *s.lock().unwrap() = Search {
+            running: true,
+            ..Default::default()
+        };
         let ctx = ctx.clone();
         std::thread::spawn(move || {
             let (s2, c2) = (s.clone(), ctx.clone());
@@ -307,8 +320,12 @@ impl App {
     fn start_test(&mut self, ctx: &egui::Context) {
         self.testing = true;
         *self.test.lock().unwrap() = None;
-        let (h, p, u, pw) =
-            (self.settings.host.clone(), self.settings.port, self.settings.username.clone(), self.settings.password.clone());
+        let (h, p, u, pw) = (
+            self.settings.host.clone(),
+            self.settings.port,
+            self.settings.username.clone(),
+            self.settings.password.clone(),
+        );
         let out = self.test.clone();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
@@ -328,7 +345,12 @@ fn style(ctx: &egui::Context) {
     v.selection.bg_fill = ACCENT.gamma_multiply(0.45);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
     v.hyperlink_color = ACCENT;
-    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+    for w in [
+        &mut v.widgets.inactive,
+        &mut v.widgets.hovered,
+        &mut v.widgets.active,
+        &mut v.widgets.open,
+    ] {
         w.corner_radius = CornerRadius::same(6);
     }
     v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x24, 0x2B, 0x36);
@@ -343,10 +365,14 @@ fn style(ctx: &egui::Context) {
         s.spacing.button_padding = Vec2::new(14.0, 7.0);
         s.spacing.interact_size.y = 30.0;
         use egui::{FontId, TextStyle};
-        s.text_styles.insert(TextStyle::Body, FontId::proportional(15.0));
-        s.text_styles.insert(TextStyle::Button, FontId::proportional(15.0));
-        s.text_styles.insert(TextStyle::Small, FontId::proportional(12.5));
-        s.text_styles.insert(TextStyle::Heading, FontId::proportional(24.0));
+        s.text_styles
+            .insert(TextStyle::Body, FontId::proportional(15.0));
+        s.text_styles
+            .insert(TextStyle::Button, FontId::proportional(15.0));
+        s.text_styles
+            .insert(TextStyle::Small, FontId::proportional(12.5));
+        s.text_styles
+            .insert(TextStyle::Heading, FontId::proportional(24.0));
     });
 }
 
@@ -364,9 +390,13 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn primary(ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
-    let b = egui::Button::new(RichText::new(text).color(if enabled { BG } else { DIM }).strong())
-        .fill(if enabled { ACCENT } else { LINE })
-        .min_size(Vec2::new(120.0, 34.0));
+    let b = egui::Button::new(
+        RichText::new(text)
+            .color(if enabled { BG } else { DIM })
+            .strong(),
+    )
+    .fill(if enabled { ACCENT } else { LINE })
+    .min_size(Vec2::new(120.0, 34.0));
     ui.add_enabled(enabled, b).clicked()
 }
 
@@ -378,6 +408,32 @@ fn chip(ui: &mut egui::Ui, color: Color32, text: &str) {
         .show(ui, |ui| {
             ui.label(RichText::new(text).color(color).size(13.5));
         });
+}
+
+fn hook_short(h: &install::Hook) -> String {
+    match h {
+        install::Hook::Missing => "not there".into(),
+        install::Hook::Current => install::VICEHOOK_VERSION.into(),
+        install::Hook::Older(v) => v.clone().unwrap_or_else(|| "older".into()),
+        install::Hook::Newer(v) => v.clone(),
+        install::Hook::Other => "another build".into(),
+    }
+}
+fn hook_text(h: &install::Hook) -> String {
+    match h {
+        install::Hook::Missing => "not there".into(),
+        install::Hook::Current => format!("{}, up to date", install::VICEHOOK_VERSION),
+        install::Hook::Older(v) => format!("{}: older", v.as_deref().unwrap_or("an older version")),
+        install::Hook::Newer(v) => format!("{v}: newer, kept"),
+        install::Hook::Other => "another build, kept".into(),
+    }
+}
+fn hook_color(h: &install::Hook) -> Color32 {
+    match h {
+        install::Hook::Current | install::Hook::Newer(_) => GOOD,
+        install::Hook::Missing | install::Hook::Older(_) => WARN,
+        install::Hook::Other => DIM,
+    }
 }
 
 fn heading(ui: &mut egui::Ui, title: &str, sub: &str) {
@@ -393,7 +449,9 @@ fn shown(p: &std::path::Path) -> String {
         return s;
     }
     match std::env::var("LOCALAPPDATA") {
-        Ok(l) if !l.is_empty() && s.to_lowercase().starts_with(&l.to_lowercase()) => format!("%LOCALAPPDATA%{}", &s[l.len()..]),
+        Ok(l) if !l.is_empty() && s.to_lowercase().starts_with(&l.to_lowercase()) => {
+            format!("%LOCALAPPDATA%{}", &s[l.len()..])
+        }
         _ => s,
     }
 }
@@ -403,25 +461,45 @@ fn import_url(file: &str) -> String {
     let src = format!("{REPO}/blob/main/blueprints/automation/viceha/{file}");
     let enc: String = src
         .bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect();
     format!("https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url={enc}")
 }
 
 fn open_url(url: &str) {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+    let w = |s: &str| {
+        s.encode_utf16()
+            .chain(std::iter::once(0))
+            .collect::<Vec<u16>>()
+    };
     let (op, u) = (w("open"), w(url));
     // SAFETY: NUL-terminated wide strings that outlive the call.
     unsafe {
-        ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), u.as_ptr(), std::ptr::null(), std::ptr::null(), 1);
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            u.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.running_checked.is_none_or(|t| t.elapsed().as_secs() >= 2) {
+        if self
+            .running_checked
+            .is_none_or(|t| t.elapsed().as_secs() >= 2)
+        {
             self.running = detect::running();
             self.running_checked = Some(Instant::now());
             ctx.request_repaint_after(std::time::Duration::from_secs(2));
@@ -438,18 +516,27 @@ impl eframe::App for App {
             .show(ui, |ui| self.sidebar(ui));
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin { left: 28, right: 28, top: 24, bottom: 18 }))
+            .frame(egui::Frame::new().fill(BG).inner_margin(Margin {
+                left: 28,
+                right: 28,
+                top: 24,
+                bottom: 18,
+            }))
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    self.update_banner(ui, &ctx);
-                    match self.page {
-                    Page::Overview => self.page_overview(ui, &ctx),
-                    Page::Game => self.page_game(ui, &ctx),
-                    Page::Home => self.page_home(ui, &ctx),
-                    Page::Install => self.page_install(ui),
-                    Page::Effects => self.page_effects(ui, &ctx),
-                    }
-                });
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if self.page != Page::Overview {
+                            self.update_banner(ui, &ctx);
+                        }
+                        match self.page {
+                            Page::Overview => self.page_overview(ui, &ctx),
+                            Page::Game => self.page_game(ui, &ctx),
+                            Page::Home => self.page_home(ui, &ctx),
+                            Page::Install => self.page_install(ui),
+                            Page::Effects => self.page_effects(ui, &ctx),
+                        }
+                    });
             });
     }
 }
@@ -459,7 +546,10 @@ impl App {
         match p {
             Page::Game => self.found.is_some(),
             Page::Home => matches!(&*self.test.lock().unwrap(), Some(Ok(_))),
-            Page::Install => self.found.as_ref().is_some_and(|f| install::status(&f.mods).viceha == Some(true)),
+            Page::Install => self
+                .found
+                .as_ref()
+                .is_some_and(|f| install::status(&f.mods).viceha == Some(true)),
             Page::Effects | Page::Overview => false,
         }
     }
@@ -470,35 +560,64 @@ impl App {
             ui.label(RichText::new("Vice").size(30.0).strong().color(TEXT));
             ui.label(RichText::new("HA").size(30.0).strong().color(ACCENT));
         });
-        ui.label(RichText::new("GTA VI  ·  Home Assistant").color(DIM).size(13.0));
+        ui.label(
+            RichText::new("GTA VI  ·  Home Assistant")
+                .color(DIM)
+                .size(13.0),
+        );
         ui.add_space(22.0);
         for (i, (p, title, sub)) in PAGES.iter().enumerate() {
             let on = self.page == *p;
             let done = self.step_done(*p);
             let resp = egui::Frame::new()
-                .fill(if on { ACCENT.gamma_multiply(0.14) } else { Color32::TRANSPARENT })
+                .fill(if on {
+                    ACCENT.gamma_multiply(0.14)
+                } else {
+                    Color32::TRANSPARENT
+                })
                 .corner_radius(CornerRadius::same(8))
                 .inner_margin(Margin::symmetric(10, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        let col = if done { GOOD } else if on { ACCENT } else { DIM };
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
+                        let col = if done {
+                            GOOD
+                        } else if on {
+                            ACCENT
+                        } else {
+                            DIM
+                        };
+                        let (r, _) =
+                            ui.allocate_exact_size(Vec2::splat(26.0), egui::Sense::hover());
                         let c = r.center();
                         ui.painter().circle_stroke(c, 12.0, Stroke::new(1.5, col));
                         if *p == Page::Overview {
                             ui.painter().circle_filled(c, 4.0, col);
                         } else if done {
                             // A drawn tick: the built-in fonts have no check mark.
-                            let pts = vec![c + Vec2::new(-5.0, 0.5), c + Vec2::new(-1.5, 4.0), c + Vec2::new(5.5, -4.0)];
+                            let pts = vec![
+                                c + Vec2::new(-5.0, 0.5),
+                                c + Vec2::new(-1.5, 4.0),
+                                c + Vec2::new(5.5, -4.0),
+                            ];
                             ui.painter().line(pts, Stroke::new(2.0, col));
                         } else {
                             let n = format!("{i}");
-                            ui.painter().text(c, egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(13.0), col);
+                            ui.painter().text(
+                                c,
+                                egui::Align2::CENTER_CENTER,
+                                n,
+                                egui::FontId::proportional(13.0),
+                                col,
+                            );
                         }
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(RichText::new(*title).strong().color(if on { TEXT } else { TEXT.gamma_multiply(0.85) }));
+                            ui.label(RichText::new(*title).strong().color(if on {
+                                TEXT
+                            } else {
+                                TEXT.gamma_multiply(0.85)
+                            }));
                             ui.label(RichText::new(*sub).small().color(DIM));
                         });
                     });
@@ -514,7 +633,14 @@ impl App {
             ui.add_space(4.0);
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-            ui.label(RichText::new(format!("ViceHA {VERSION}  ·  ViceHook {}", install::VICEHOOK_VERSION)).small().color(DIM));
+            ui.label(
+                RichText::new(format!(
+                    "ViceHA {VERSION}  ·  ViceHook {}",
+                    install::VICEHOOK_VERSION
+                ))
+                .small()
+                .color(DIM),
+            );
             let (checking, latest) = match &*self.upd.lock().unwrap() {
                 Upd::Checking | Upd::Downloading(_) => (true, false),
                 Upd::Latest => (false, true),
@@ -522,7 +648,17 @@ impl App {
             };
             if checking {
                 ui.label(RichText::new("Checking for updates...").small().color(DIM));
-            } else if ui.link(RichText::new(if latest { "Up to date: check again" } else { "Check for updates" }).small()).clicked() {
+            } else if ui
+                .link(
+                    RichText::new(if latest {
+                        "Up to date: check again"
+                    } else {
+                        "Check for updates"
+                    })
+                    .small(),
+                )
+                .clicked()
+            {
                 let ctx = ui.ctx().clone();
                 self.check_update(&ctx);
             }
@@ -540,22 +676,36 @@ impl App {
     }
 
     fn page_game(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        heading(ui, "Where is your emulator?", "Pick the folder of VODKA, larp, VIctory or darner. ViceHA finds the mods folder from there.");
+        heading(
+            ui,
+            "Where is your emulator?",
+            "Pick the folder of VODKA, larp, VIctory or darner. ViceHA finds the mods folder from there.",
+        );
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 250.0).max(200.0);
-                let r = ui.add(egui::TextEdit::singleline(&mut self.path).hint_text("C:\\Games\\vodka").desired_width(w));
+                let r = ui.add(
+                    egui::TextEdit::singleline(&mut self.path)
+                        .hint_text("C:\\Games\\vodka")
+                        .desired_width(w),
+                );
                 if r.lost_focus() && !self.path.trim().is_empty() {
                     let p = PathBuf::from(self.path.trim().trim_matches('"'));
                     self.pick(p);
                 }
                 if ui.button("Browse…").clicked() {
-                    if let Some(p) = rfd::FileDialog::new().set_title("Pick your emulator's folder").pick_folder() {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .set_title("Pick your emulator's folder")
+                        .pick_folder()
+                    {
                         self.pick(p);
                     }
                 }
                 let searching = self.search.lock().unwrap().running;
-                if ui.add_enabled(!searching, egui::Button::new("Find it for me")).clicked() {
+                if ui
+                    .add_enabled(!searching, egui::Button::new("Find it for me"))
+                    .clicked()
+                {
                     self.start_search(ctx);
                 }
             });
@@ -570,13 +720,18 @@ impl App {
                 });
             }
             if done && results.is_empty() {
-                ui.label(RichText::new("No emulator found. Use Browse… to pick its folder.").color(WARN));
+                ui.label(
+                    RichText::new("No emulator found. Use Browse… to pick its folder.").color(WARN),
+                );
             }
             if !results.is_empty() {
                 ui.label(RichText::new("Found:").color(DIM));
                 for f in results {
                     let txt = format!("{}   {}", f.kind.name(), shown(&f.exe));
-                    if ui.selectable_label(self.found.as_ref().is_some_and(|x| x.exe == f.exe), txt).clicked() {
+                    if ui
+                        .selectable_label(self.found.as_ref().is_some_and(|x| x.exe == f.exe), txt)
+                        .clicked()
+                    {
                         self.pick(f.exe.clone());
                     }
                 }
@@ -589,26 +744,29 @@ impl App {
                     ui.label(RichText::new(f.kind.name()).size(20.0).strong());
                     chip(ui, GOOD, "found");
                 });
-                egui::Grid::new("found").num_columns(2).spacing([16.0, 8.0]).show(ui, |ui| {
-                    ui.label(RichText::new("Program").color(DIM));
-                    ui.label(shown(&f.exe));
-                    ui.end_row();
-                    ui.label(RichText::new("Mods folder").color(DIM));
-                    ui.horizontal(|ui| {
-                        ui.label(shown(&f.mods));
-                        if !f.mods.is_dir() {
-                            chip(ui, DIM, "made when you install");
+                egui::Grid::new("found")
+                    .num_columns(2)
+                    .spacing([16.0, 8.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Program").color(DIM));
+                        ui.label(shown(&f.exe));
+                        ui.end_row();
+                        ui.label(RichText::new("Mods folder").color(DIM));
+                        ui.horizontal(|ui| {
+                            ui.label(shown(&f.mods));
+                            if !f.mods.is_dir() {
+                                chip(ui, DIM, "made when you install");
+                            }
+                        });
+                        ui.end_row();
+                        ui.label(RichText::new("Plugins").color(DIM));
+                        match f.loads_vicehook {
+                            Some(true) => chip(ui, GOOD, "this emulator loads ViceHook"),
+                            Some(false) => chip(ui, WARN, "this build may not load ViceHook"),
+                            None => chip(ui, DIM, "unknown"),
                         }
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label(RichText::new("Plugins").color(DIM));
-                    match f.loads_vicehook {
-                        Some(true) => chip(ui, GOOD, "this emulator loads ViceHook"),
-                        Some(false) => chip(ui, WARN, "this build may not load ViceHook"),
-                        None => chip(ui, DIM, "unknown"),
-                    }
-                    ui.end_row();
-                });
                 if f.loads_vicehook == Some(false) {
                     ui.label(
                         RichText::new(
@@ -632,30 +790,44 @@ impl App {
     }
 
     fn page_home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        heading(ui, "Connect to Home Assistant", "ViceHA talks to Home Assistant through its MQTT broker (the Mosquitto broker app).");
+        heading(
+            ui,
+            "Connect to Home Assistant",
+            "ViceHA talks to Home Assistant through its MQTT broker (the Mosquitto broker app).",
+        );
         card(ui, |ui| {
-            egui::Grid::new("mqtt").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
-                ui.label("Address");
-                ui.horizontal(|ui| {
+            egui::Grid::new("mqtt")
+                .num_columns(2)
+                .spacing([16.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label("Address");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.host)
+                                .hint_text("homeassistant.local or 192.168.1.10")
+                                .desired_width(280.0),
+                        );
+                        ui.label(RichText::new("Port").color(DIM));
+                        ui.add(egui::DragValue::new(&mut self.settings.port).range(1..=65535));
+                    });
+                    ui.end_row();
+                    ui.label("User name");
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.settings.host)
-                            .hint_text("homeassistant.local or 192.168.1.10")
+                        egui::TextEdit::singleline(&mut self.settings.username)
                             .desired_width(280.0),
                     );
-                    ui.label(RichText::new("Port").color(DIM));
-                    ui.add(egui::DragValue::new(&mut self.settings.port).range(1..=65535));
+                    ui.end_row();
+                    ui.label("Password");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.password)
+                                .password(!self.show_password)
+                                .desired_width(280.0),
+                        );
+                        ui.checkbox(&mut self.show_password, "show");
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
-                ui.label("User name");
-                ui.add(egui::TextEdit::singleline(&mut self.settings.username).desired_width(280.0));
-                ui.end_row();
-                ui.label("Password");
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.settings.password).password(!self.show_password).desired_width(280.0));
-                    ui.checkbox(&mut self.show_password, "show");
-                });
-                ui.end_row();
-            });
             ui.label(
                 RichText::new(
                     "Best: a Home Assistant user made just for this (Settings > People > Users > Add user). The password is kept in ViceHA.ini.",
@@ -664,7 +836,10 @@ impl App {
                 .color(DIM),
             );
             ui.horizontal(|ui| {
-                if ui.add_enabled(!self.testing, egui::Button::new("Test connection")).clicked() {
+                if ui
+                    .add_enabled(!self.testing, egui::Button::new("Test connection"))
+                    .clicked()
+                {
                     self.start_test(ctx);
                 }
                 if self.testing {
@@ -720,13 +895,21 @@ impl App {
         ui.horizontal(|ui| {
             self.next(ui, Page::Install, true);
             if !tested {
-                ui.label(RichText::new("You can go on without testing; the game keeps retrying.").small().color(DIM));
+                ui.label(
+                    RichText::new("You can go on without testing; the game keeps retrying.")
+                        .small()
+                        .color(DIM),
+                );
             }
         });
     }
 
     fn page_install(&mut self, ui: &mut egui::Ui) {
-        heading(ui, "Install", "ViceHook loads plugins into the game; ViceHA is the plugin that talks to Home Assistant.");
+        heading(
+            ui,
+            "Install",
+            "ViceHook loads plugins into the game; ViceHA is the plugin that talks to Home Assistant.",
+        );
         let Some(f) = self.found.clone() else {
             card(ui, |ui| {
                 ui.label(RichText::new("Pick your emulator first.").color(WARN));
@@ -739,45 +922,65 @@ impl App {
         let st = install::status(&f.mods);
         card(ui, |ui| {
             ui.label(RichText::new(format!("Into  {}", shown(&f.mods))).color(DIM));
-            egui::Grid::new("what").num_columns(3).spacing([16.0, 10.0]).show(ui, |ui| {
-                ui.label(RichText::new("ViceHook.dll").strong());
-                match st.vicehook {
-                    Some(true) => chip(ui, GOOD, "installed"),
-                    Some(false) => chip(ui, DIM, "another version is there"),
-                    None => chip(ui, DIM, "not there"),
-                }
-                match st.vicehook {
-                    Some(false) => {
-                        ui.checkbox(&mut self.install_vicehook, format!("replace it with ViceHook {}", install::VICEHOOK_VERSION))
-                            .on_hover_text("Keep yours if Kerosene or another mod put it there. The old one goes to a backup folder.");
+            egui::Grid::new("what")
+                .num_columns(3)
+                .spacing([16.0, 10.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("ViceHook.dll").strong());
+                    let hook = install::hook_state(&f.mods);
+                    chip(ui, hook_color(&hook), &hook_text(&hook));
+                    match hook {
+                        install::Hook::Current => {
+                            ui.label("");
+                        }
+                        install::Hook::Missing => {
+                            ui.checkbox(
+                                &mut self.install_vicehook,
+                                format!("install ViceHook {}", install::VICEHOOK_VERSION),
+                            );
+                        }
+                        _ => {
+                            ui.checkbox(
+                                &mut self.install_vicehook,
+                                format!("replace it with ViceHook {}", install::VICEHOOK_VERSION),
+                            )
+                            .on_hover_text("The old one goes to the ViceHA-backup folder.");
+                        }
                     }
-                    None => {
-                        ui.checkbox(&mut self.install_vicehook, format!("install ViceHook {}", install::VICEHOOK_VERSION));
+                    ui.end_row();
+                    ui.label(RichText::new("ViceHA.asi").strong());
+                    match st.viceha {
+                        Some(true) => chip(ui, GOOD, "installed"),
+                        Some(false) => chip(ui, WARN, "another version: will update"),
+                        None => chip(ui, DIM, "not there"),
                     }
-                    Some(true) => {
-                        ui.label("");
-                    }
-                }
-                ui.end_row();
-                ui.label(RichText::new("ViceHA.asi").strong());
-                match st.viceha {
-                    Some(true) => chip(ui, GOOD, "installed"),
-                    Some(false) => chip(ui, WARN, "another version: will update"),
-                    None => chip(ui, DIM, "not there"),
-                }
-                ui.label("");
-                ui.end_row();
-                ui.label(RichText::new("ViceHA.ini").strong());
-                chip(ui, if st.ini { GOOD } else { DIM }, if st.ini { "settings saved" } else { "not there" });
-                ui.label(RichText::new("your Home Assistant login and settings").color(DIM));
-                ui.end_row();
-            });
+                    ui.label("");
+                    ui.end_row();
+                    ui.label(RichText::new("ViceHA.ini").strong());
+                    chip(
+                        ui,
+                        if st.ini { GOOD } else { DIM },
+                        if st.ini {
+                            "settings saved"
+                        } else {
+                            "not there"
+                        },
+                    );
+                    ui.label(RichText::new("your Home Assistant login and settings").color(DIM));
+                    ui.end_row();
+                });
         });
         ui.add_space(8.0);
         let blocked = !self.running.is_empty();
         if blocked {
             card(ui, |ui| {
-                ui.label(RichText::new(format!("Close {} first: its files can't be changed while it runs.", self.running.join(", "))).color(WARN));
+                ui.label(
+                    RichText::new(format!(
+                        "Close {} first: its files can't be changed while it runs.",
+                        self.running.join(", ")
+                    ))
+                    .color(WARN),
+                );
             });
         }
         if !f.mods.join("ViceHook.dll").is_file() && !self.install_vicehook {
@@ -807,12 +1010,16 @@ impl App {
     }
 
     fn do_install(&mut self, mods: &std::path::Path) {
-        let plan = install::Plan { mods, settings: &self.settings, install_vicehook: self.install_vicehook };
+        let plan = install::Plan {
+            mods,
+            settings: &self.settings,
+            install_vicehook: self.install_vicehook,
+        };
         match install::install(&plan) {
             Ok(log) => {
                 self.log = log.into_iter().map(|l| (true, l)).collect();
                 self.outcome = Some(Outcome::Good(format!(
-                    "Done. Start the game: \"ViceHA: connected to Home Assistant\" shows in the corner, and F{} opens the debug menu.",
+                    "Done. Start the game: \"ViceHA: connected to Home Assistant\" shows in the corner, ViceHA has a row in the pause menu, and F{} opens the debug menu.",
                     self.settings.debug_key
                 )));
             }
@@ -833,16 +1040,25 @@ impl App {
                     Outcome::Bad(m) => ui.label(RichText::new(m).color(BAD).strong()),
                 };
                 for (ok, l) in &self.log {
-                    ui.label(RichText::new(format!("{}  {l}", if *ok { "·" } else { "x" })).small().color(if *ok { DIM } else { BAD }));
+                    ui.label(
+                        RichText::new(format!("{}  {l}", if *ok { "·" } else { "x" }))
+                            .small()
+                            .color(if *ok { DIM } else { BAD }),
+                    );
                 }
             });
         }
     }
 
-    /// After setup: what's installed, what can be updated, and the Home Assistant side.
+    /// After setup, and whenever Setup opens on an installed game: one page that says what's out of date and updates
+    /// all of it with one button. Setup first (it restarts and carries on), then the game's files, then the blueprint.
     fn page_overview(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        heading(ui, "Overview", "What's installed, and everything you need after setup.");
         let Some(f) = self.found.clone() else {
+            heading(
+                ui,
+                "Welcome",
+                "ViceHA puts GTA VI's game state in Home Assistant, so your lights can play along.",
+            );
             card(ui, |ui| {
                 ui.label(RichText::new("ViceHA isn't set up yet.").strong());
                 ui.label(RichText::new("Start with step 1: pick your emulator.").color(DIM));
@@ -853,116 +1069,176 @@ impl App {
             return;
         };
         let st = install::status(&f.mods);
+        let hook = install::hook_state(&f.mods);
         let blocked = !self.running.is_empty();
+        let upd = self.upd.lock().unwrap().clone();
+        let setup_old = matches!(upd, Upd::Available(_));
+        let plugin_old = st.viceha != Some(true);
+        let hook_old = self.install_vicehook && hook != install::Hook::Current;
+        let game_old = plugin_old || hook_old;
 
-        // 1. The plugin in the game.
+        // After "Update": the new Setup carries on with the game's files by itself.
+        if self.continue_update && !setup_old && !blocked {
+            self.continue_update = false;
+            if game_old && st.viceha.is_some() {
+                self.do_install(&f.mods);
+            }
+        }
+
+        let all_good = !setup_old && !game_old && self.outcome.is_none();
+        heading(
+            ui,
+            if all_good {
+                "Everything is up to date"
+            } else {
+                "Update ViceHA"
+            },
+            if all_good {
+                "ViceHA, ViceHook and Setup are the newest versions."
+            } else {
+                "One click updates everything below. Your settings are kept, and replaced files go to a backup folder."
+            },
+        );
+
         card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("ViceHA in your game").strong().size(17.0));
+            egui::Grid::new("parts").num_columns(3).spacing([18.0, 12.0]).min_col_width(130.0).show(ui, |ui| {
+                // Setup itself.
+                ui.label(RichText::new("ViceHA Setup").strong());
+                match &upd {
+                    Upd::Checking => chip(ui, DIM, "checking for updates..."),
+                    Upd::Latest => chip(ui, GOOD, &format!("{VERSION}, up to date")),
+                    Upd::Available(r) => chip(ui, WARN, &format!("{VERSION} to {}", r.version)),
+                    Upd::Downloading(v) => chip(ui, ACCENT, &format!("downloading {v}...")),
+                    Upd::Failed(_) => chip(ui, DIM, &format!("{VERSION} (couldn't check)")),
+                }
+                ui.label(RichText::new("this program").color(DIM));
+                ui.end_row();
+
+                // The plugin.
+                ui.label(RichText::new("ViceHA in your game").strong());
                 match st.viceha {
                     Some(true) => chip(ui, GOOD, &format!("{VERSION}, up to date")),
-                    Some(false) => chip(ui, WARN, &format!("{}: update to {VERSION}", st.viceha_version.as_deref().unwrap_or("older version"))),
-                    None => chip(ui, DIM, "not installed"),
+                    Some(false) => chip(ui, WARN, &format!("{} to {VERSION}", st.viceha_version.as_deref().unwrap_or("older"))),
+                    None => chip(ui, WARN, "not installed"),
                 }
+                ui.label(RichText::new(format!("{}  ·  {}", f.kind.name(), shown(&f.mods))).small().color(DIM));
+                ui.end_row();
+
+                // ViceHook.
+                ui.label(RichText::new("ViceHook").strong());
+                if hook_old {
+                    chip(ui, WARN, &format!("{} to {}", hook_short(&hook), install::VICEHOOK_VERSION));
+                } else {
+                    chip(ui, hook_color(&hook), &hook_text(&hook));
+                }
+                match hook {
+                    install::Hook::Newer(_) | install::Hook::Other | install::Hook::Older(_) => {
+                        ui.checkbox(&mut self.install_vicehook, format!("use ViceHook {}", install::VICEHOOK_VERSION))
+                            .on_hover_text(
+                                "ViceHA's pause menu row and its newer values need ViceHook 0.28.1. \
+                                 Untick to keep the ViceHook you have (another mod may have put it there).",
+                            );
+                    }
+                    _ => {
+                        ui.label(RichText::new("loads ViceHA into the game").color(DIM));
+                    }
+                }
+                ui.end_row();
             });
-            ui.label(RichText::new(format!("{}  ·  {}", f.kind.name(), shown(&f.mods))).small().color(DIM));
-            match st.vicehook {
-                Some(true) => ui.label(RichText::new(format!("ViceHook {} is installed.", install::VICEHOOK_VERSION)).color(DIM)),
-                Some(false) => ui.label(RichText::new("Another ViceHook is installed (kept; change it on the Install page).").color(DIM)),
-                None => ui.label(RichText::new("ViceHook is missing: nothing will load ViceHA. Install it on the Install page.").color(WARN)),
-            };
+            ui.add_space(4.0);
             if blocked {
-                ui.label(RichText::new(format!("Close {} to update: its files can't be changed while it runs.", self.running.join(", "))).color(WARN));
+                ui.label(
+                    RichText::new(format!(
+                        "Close {} first: its files can't be changed while it runs.",
+                        self.running.join(", ")
+                    ))
+                    .color(WARN),
+                );
             }
+            let busy = matches!(upd, Upd::Downloading(_) | Upd::Checking);
             ui.horizontal(|ui| {
-                match st.viceha {
-                    Some(false) => {
-                        if primary(ui, "Update ViceHA in the game", !blocked) {
-                            self.do_install(&f.mods);
+                if setup_old {
+                    if primary(ui, "Update", !busy) {
+                        if let Upd::Available(r) = upd.clone() {
+                            self.start_update(r, ctx);
                         }
                     }
-                    None => {
-                        if primary(ui, "Install", true) {
-                            self.page = Page::Install;
-                        }
+                    ui.label(
+                        RichText::new(
+                            "Setup updates itself first, restarts, then updates your game.",
+                        )
+                        .small()
+                        .color(DIM),
+                    );
+                } else if game_old {
+                    if primary(
+                        ui,
+                        if st.viceha.is_some() {
+                            "Update"
+                        } else {
+                            "Install"
+                        },
+                        !blocked,
+                    ) {
+                        self.do_install(&f.mods);
                     }
-                    Some(true) => {}
-                }
-                if ui.button("Change the MQTT login").clicked() {
-                    self.page = Page::Home;
-                }
-                if ui.button("Install / uninstall").clicked() {
-                    self.page = Page::Install;
+                } else if busy {
+                    ui.spinner();
                 }
             });
-            ui.label(
-                RichText::new("Your settings in ViceHA.ini are kept, and replaced files go to the ViceHA-backup folder.")
-                    .small()
-                    .color(DIM),
-            );
         });
         self.outcome_card(ui);
         ui.add_space(4.0);
 
-        // 2. Setup itself (the banner above says when a new one is out).
+        // The blueprint: Setup can't see Home Assistant's copy, so this one is a link.
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("ViceHA Setup").strong().size(17.0));
-                let (c, t, busy) = match &*self.upd.lock().unwrap() {
-                    Upd::Checking => (DIM, "checking...".to_string(), true),
-                    Upd::Latest => (GOOD, format!("{VERSION}, up to date"), false),
-                    Upd::Available(r) => (WARN, format!("{} is out: use Update now above", r.version), false),
-                    Upd::Downloading(v) => (DIM, format!("downloading {v}..."), true),
-                    Upd::Failed(_) => (DIM, format!("{VERSION}, couldn't check"), false),
-                };
-                chip(ui, c, &t);
-                if !busy && ui.small_button("Check again").clicked() {
-                    self.check_update(ctx);
+                ui.vertical(|ui| {
+                    ui.set_width((ui.available_width() - 290.0).max(200.0));
+                    ui.label(RichText::new("Light effects blueprint").strong());
+                    ui.label(
+                        RichText::new(
+                            "After an update, import it again to get the new effects: Home Assistant asks to re-import, and your \
+                             automation keeps its settings. The game tells you when one of yours is out of date.",
+                        )
+                        .small()
+                        .color(DIM),
+                    );
+                });
+                if ui.button("Add / update in Home Assistant").clicked() {
+                    open_url(&import_url("lights.yaml"));
                 }
             });
-            ui.label(
-                RichText::new(
-                    "Setup updates itself from GitHub. After that, \"Update ViceHA in the game\" here puts the new plugin in your game.",
-                )
-                .color(DIM),
-            );
         });
         ui.add_space(4.0);
 
-        // 3. Home Assistant.
-        card(ui, |ui| {
-            ui.label(RichText::new("Light effects in Home Assistant").strong().size(17.0));
-            ui.label(
-                RichText::new(
-                    "One automation does every light effect: tick the ones you want (police, wasted, low health, \
-                     underwater, driving, weather, time of day). Your lights are put back exactly as they were when \
-                     no effect is on any more.",
-                )
-                .color(DIM),
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Add the blueprint").clicked() {
-                    open_url(&import_url("lights.yaml"));
-                }
-                if ui.button("Open blueprints in Home Assistant").clicked() {
-                    open_url("https://my.home-assistant.io/redirect/blueprints/");
-                }
-            });
-            ui.label(
-                RichText::new(
-                    "To update a blueprint you already have: in Home Assistant's Blueprints list, open the three-dot menu \
-                     next to it and choose \"Re-import blueprint\". Your automations keep their settings.",
-                )
-                .small()
-                .color(DIM),
-            );
+        // Less often: the other pages.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Also:").small().color(DIM));
+            if ui.small_button("MQTT login").clicked() {
+                self.page = Page::Home;
+            }
+            if ui.small_button("Another emulator").clicked() {
+                self.page = Page::Game;
+            }
+            if ui.small_button("Add the device").clicked() {
+                self.page = Page::Effects;
+            }
+            if ui.small_button("More effects").clicked() {
+                self.page = Page::Effects;
+            }
+            if ui.small_button("Uninstall").clicked() {
+                self.page = Page::Install;
+            }
         });
-        ui.add_space(4.0);
-        self.device_card(ui, ctx);
     }
 
     fn page_effects(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        heading(ui, "Effects", "Add a blueprint, make an automation from it, pick your lights, done.");
+        heading(
+            ui,
+            "Effects",
+            "Add a blueprint, make an automation from it, pick your lights, done.",
+        );
         self.device_card(ui, ctx);
         ui.add_space(4.0);
         let effects = [
@@ -1029,10 +1305,14 @@ impl App {
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([900.0, 620.0])
-            .with_min_inner_size([780.0, 520.0])
+            .with_inner_size([980.0, 700.0])
+            .with_min_inner_size([860.0, 600.0])
             .with_title("ViceHA Setup"),
         ..Default::default()
     };
-    eframe::run_native("ViceHA Setup", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native(
+        "ViceHA Setup",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+    )
 }

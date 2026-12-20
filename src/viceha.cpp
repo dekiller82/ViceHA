@@ -25,11 +25,11 @@
 #include "natives.h"  // ViceHook SDK
 
 // ViceHA Setup reads the installed version from this text in ViceHA.asi (exported, so the linker keeps it).
-extern "C" __declspec(dllexport) const char ViceHA_version[] = "ViceHA-version:0.4.0";
+extern "C" __declspec(dllexport) const char ViceHA_version[] = "ViceHA-version:0.4.1";
 
 namespace {
 
-constexpr const char* kVersion = "0.4.0";
+constexpr const char* kVersion = "0.4.1";
 
 // ---- settings (ViceHA.ini beside ViceHA.asi) ------------------------------------------------------------------
 struct Config {
@@ -161,6 +161,12 @@ const char* kTemplate =
     "; The key that opens ViceHA's debug menu (F1 to F12), where you can see the values and test your automations.\r\n"
     "debug_key=F8\r\n";
 
+// Light effects on or off: the pause menu's second row and the "Light effects" switch in Home Assistant turn it over,
+// and the Light effects blueprint (version 3) leaves the lights alone while it's off. Kept in ViceHA.ini.
+std::atomic<bool> g_effectsOn{true};
+std::atomic<bool> g_effectsDirty{false};  // changed while the script is held (the pause menu): the watch thread sends it
+void readEffects() { g_effectsOn = iniInt("game", "light_effects", 1) != 0; }
+
 bool loadConfig() {
     g_iniPath = besideModule(L"ViceHA.ini");
     if (GetFileAttributesW(g_iniPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -183,6 +189,7 @@ bool loadConfig() {
     g_cfg.experimental = iniInt("game", "experimental", 0) != 0;
     g_cfg.notifications = iniInt("game", "notifications", 1) != 0;
     g_cfg.checkUpdates = iniInt("game", "check_updates", 1) != 0;
+    readEffects();
     {
         const std::string k = iniString("game", "debug_key", "F8");
         const int n = (k.size() >= 2 && (k[0] == 'F' || k[0] == 'f')) ? atoi(k.c_str() + 1) : 0;
@@ -570,9 +577,9 @@ std::string stateJson(const GameState& s) {
         char e[512];
         snprintf(e, sizeof e,
                  ",\"rpm\":%d,\"revs\":%d,\"gear\":\"%s\",\"cash\":%lld,\"bank\":%lld,\"phone_open\":\"%s\","
-                 "\"phone_notification\":\"%s\",\"saving\":\"%s\",\"paused\":\"OFF\",\"objective\":\"",
+                 "\"phone_notification\":\"%s\",\"saving\":\"%s\",\"light_effects\":\"%s\",\"paused\":\"OFF\",\"objective\":\"",
                  s.rpm, s.revs, s.gear.c_str(), s.cash, s.bank, onOff(s.phoneOpen), onOff(s.phoneNotification),
-                 onOff(s.saving));
+                 onOff(s.saving), onOff(g_effectsOn));
         j.pop_back();
         j += e;
         j += jsonEscape(s.objective) + "\"}";
@@ -669,10 +676,12 @@ const Entity_ kEntities[] = {
     {"binary_sensor", "saving", "Saving", "mdi:content-save", "", false, haveSaving},
     {"sensor", "objective", "Objective", "mdi:flag-checkered", "", false, haveObjective},
     {"binary_sensor", "paused", "Paused", "mdi:pause-circle", "", false, havePaused},
+    {"switch", "light_effects", "Light effects", "mdi:lightbulb-auto", "", false},
 };
 
 std::string stateTopic() { return g_cfg.topic + "/state"; }
 std::string statusTopic() { return g_cfg.topic + "/status"; }
+std::string commandTopic(const char* key) { return g_cfg.topic + "/" + key + "/set"; }  // a switch's: Home Assistant sends ON/OFF
 
 void publishDiscovery() {
     const std::string dev = "{\"identifiers\":[\"" + g_cfg.topic + "\"],\"name\":\"" + jsonEscape(g_cfg.deviceName) +
@@ -689,6 +698,7 @@ void publishDiscovery() {
                         "\",\"default_entity_id\":\"" + e.component + "." + g_cfg.topic + "_" + e.key +
                         "\",\"state_topic\":\"" + stateTopic() + "\",\"value_template\":\"{{ value_json." + e.key +
                         " }}\",\"availability_topic\":\"" + statusTopic() + "\",\"icon\":\"" + e.icon + "\"" + e.extra +
+                        (std::string(e.component) == "switch" ? ",\"command_topic\":\"" + commandTopic(e.key) + "\"" : "") +
                         ",\"device\":" + dev + "}";
         g_client->publish(topic, j, true);
     }
@@ -1137,43 +1147,121 @@ void drawDebug(const GameState& live, const GameState& sent) {
     else drawText(help, x + 0.012f, y, 0.014f, dim, 0);
 }
 
-// ---- a "ViceHA" row in the game's pause menu (ViceHook 0.28.1 or newer) ---------------------------------------------
-// Picking it opens the game's own page with ViceHA's status. The page's text is set when the row is added, so a changed
-// status puts the row in again (it gets the same place: ViceHook gives a row the first free one).
+// ---- ViceHA's rows in the game's pause menu (ViceHook 0.28.1 or newer) ----------------------------------------------
+// Picking a row opens the game's own page: the row's label as its heading and one paragraph of plain text (no line
+// breaks, colours or pictures: that's all ViceHook's pause rows give). Row 1, "ViceHA", is the status and what to do
+// about a problem; its label says a problem too, so it shows in the list without opening it. Row 2 turns the light
+// effects off and on. A page's text is set when the row is put in, so a change puts the row in again (it keeps its
+// place: ViceHook gives a row the first free one).
+struct MenuRow {
+    int id = 0;
+    std::string label, text;
+};
 std::mutex g_rowLock;
-int g_rowId = 0;
-std::string g_rowText;
-void rowPicked(int, void*) {}  // the page is all it does
-void setPauseRow(std::string text) {
+MenuRow g_rows[2];
+std::string oneLine(std::string t, size_t max) {
+    for (char& c : t)
+        if (uint8_t(c) < 0x20) c = ' ';  // no control characters
+    if (t.size() > max) t.resize(max);
+    return t;
+}
+void setRow(int i, const std::string& label, const std::string& text, PauseRowFn fn) {
     if (!g_opt.pauseRowAdd || !g_opt.pauseRowRemove) return;
-    for (char& c : text)
-        if (uint8_t(c) < 0x20) c = ' ';  // one line, no control characters
-    if (text.size() > 500) text.resize(500);
+    const std::string l = oneLine(label, 100), t = oneLine(text, 500);
     std::lock_guard<std::mutex> lock(g_rowLock);
-    if (g_rowId && text == g_rowText) return;
-    if (g_rowId) g_opt.pauseRowRemove(g_rowId);
-    g_rowId = g_opt.pauseRowAdd("ViceHA", text.c_str(), rowPicked, nullptr);
-    g_rowText = text;
+    MenuRow& r = g_rows[i];
+    if (r.id && l == r.label && t == r.text) return;
+    if (r.id) g_opt.pauseRowRemove(r.id);
+    r.id = g_opt.pauseRowAdd(l.c_str(), t.c_str(), fn, nullptr);
+    r.label = l, r.text = t;
+}
+void statusPicked(int, void*) {}  // the page is all it does
+
+std::string hostPort() { return g_cfg.host + ":" + std::to_string(g_cfg.port); }
+bool connectedNow() { return g_client && g_client->connected(); }
+
+// The Light effects blueprint listens to the switch from this version on.
+constexpr int kLightsSwitchSince = 3;
+bool lightsBlueprintOld() {
+    for (const auto& bp : g_blueprints)
+        if (bp.key == "lights" && bp.used && bp.used < kLightsSwitchSince) return true;
+    return false;
+}
+
+// Row 2. Its page is what picking it just did, so the text is written for the state after the pick.
+std::string effectsLabel() { return g_effectsOn ? "Light effects: on" : "Light effects: off"; }
+std::string effectsText(bool on) {
+    std::string t = on ? "Light effects are on again. Your lights follow the game as soon as you close the pause menu."
+                                : "Light effects are off. Your lights go back to how they were before the game, and the game "
+                                  "leaves them alone until you pick this again.";
+    t += " Home Assistant has this switch too: Light effects, on your " + g_cfg.deviceName + " device.";
+    if (!connectedNow()) t += " Home Assistant isn't connected right now: it gets this when ViceHA connects.";
+    if (g_blueprintsSaid && lightsBlueprintOld())
+        t += " Your Light effects blueprint is too old to listen: re-import it in Home Assistant (Settings > Automations > Blueprints).";
+    return t;
+}
+void setEffects(bool on);
+void effectsPicked(int, void*) { setEffects(!g_effectsOn); }  // on the game's UI thread, the pause menu open
+void effectsRow() {
+    // The text is for after the next pick, so it's written for the other state.
+    setRow(1, effectsLabel(), effectsText(!g_effectsOn), effectsPicked);
+}
+void setEffects(bool on) {
+    if (g_effectsOn == on) return;
+    g_effectsOn = on;
+    g_effectsDirty = true;
+    WritePrivateProfileStringW(L"game", L"light_effects", on ? L"1" : L"0", g_iniPath.c_str());
+    log(std::string("light effects ") + (on ? "on" : "off"));
+    effectsRow();
+}
+
+// Row 1.
+std::string statusLabel() {
+    if (g_cfg.host.empty() || (!connectedNow() && g_failingSince)) return "ViceHA: not connected";
+    if (newerOut()) return "ViceHA: update out";
+    return "ViceHA";
 }
 std::string statusText() {
-    std::string t = std::string("ViceHA ") + kVersion + ". ";
-    if (g_cfg.host.empty()) t += "No MQTT broker set: run ViceHA Setup, or fill in ViceHA.ini in the mods folder.";
-    else if (g_client && g_client->connected()) t += "Connected to Home Assistant (" + g_cfg.host + ":" + std::to_string(g_cfg.port) + ").";
-    else if (g_failingSince) t += "Can't reach the MQTT broker " + g_cfg.host + ":" + std::to_string(g_cfg.port) + ": " +
-                                 (g_client ? g_client->lastError() : std::string()) + ".";
-    else t += "Connecting to " + g_cfg.host + ":" + std::to_string(g_cfg.port) + "...";
-    if (newerOut()) t += std::string(" ViceHA ") + g_latest + " is out: run ViceHA Setup to update.";
+    std::string t;
+    if (g_cfg.host.empty()) {
+        t = "No Home Assistant set up yet, so your lights don't follow the game. Run ViceHA Setup and fill in your MQTT login.";
+    } else if (connectedNow()) {
+        t = "Connected to Home Assistant (" + hostPort() + "): your lights follow the game.";
+        t += g_effectsOn ? " Light effects are on." : " Light effects are off: the row below turns them back on.";
+    } else if (g_failingSince) {
+        std::string why = g_client ? g_client->lastError() : std::string();
+        t = "Can't reach Home Assistant at " + hostPort() + (why.empty() ? "" : " (" + why + ")") +
+            ", so your lights don't follow the game. ViceHA keeps trying. Check that Home Assistant and its Mosquitto broker "
+            "app are running, or fix the address and login in ViceHA Setup.";
+    } else {
+        t = "Connecting to Home Assistant at " + hostPort() + "...";
+    }
+    if (newerOut()) t += std::string(" ViceHA ") + g_latest + " is out (you have " + kVersion + "): run ViceHA Setup to update.";
     if (g_blueprintsSaid) {
         const std::string old = outdatedBlueprints();
         std::string used;
         for (const auto& bp : g_blueprints)
             if (bp.used) used += (used.empty() ? "" : ", ") + bp.name;
-        if (!old.empty()) t += " Newer blueprints: " + old + ". Re-import them in Home Assistant (Settings > Automations > Blueprints).";
+        if (!old.empty()) t += " New version of your blueprint: " + old + ". Re-import it in Home Assistant (Settings > Automations > Blueprints).";
         else if (!used.empty()) t += " Blueprints up to date: " + used + ".";
     }
     if (g_cfg.experimental) t += " Experimental values are on.";
-    t += " Debug menu: F" + std::to_string(g_cfg.debugKey - VK_F1 + 1) + ".";
+    t += " Press F" + std::to_string(g_cfg.debugKey - VK_F1 + 1) + " in game for ViceHA's debug menu: try any value on your lights without playing.";
+    if (!newerOut()) t += std::string(" ViceHA ") + kVersion + ".";
     return t;
+}
+void updateRows() {
+    setRow(0, statusLabel(), statusText(), statusPicked);
+    effectsRow();
+}
+
+// Puts KEY's text value in a state JSON (for the watch thread, which sends the last state again).
+void setField(std::string& j, const char* key, const char* value) {
+    const std::string k = std::string("\"") + key + "\":\"";
+    const size_t at = j.find(k);
+    if (at == std::string::npos) return;
+    const size_t from = at + k.size(), to = j.find('"', from);
+    if (to != std::string::npos) j.replace(from, to - from, value);
 }
 
 // ---- the pause watch -------------------------------------------------------------------------------------------------
@@ -1198,13 +1286,15 @@ DWORD WINAPI watchThread(void* self) {
         const uint64_t now = GetTickCount64();
         if (now - g_lastTick < kPauseAfterMs) continue;  // the script ran again meanwhile
         g_client->poll(now);
-        if (!g_pausedSent && g_client->connected() && !g_lastJson.empty()) {
+        const bool dirty = g_effectsDirty;
+        if ((!g_pausedSent || dirty) && g_client->connected() && !g_lastJson.empty()) {
+            setField(g_lastJson, "light_effects", onOff(g_effectsOn));
             std::string j = g_lastJson;
-            const size_t at = j.find("\"paused\":\"OFF\"");
-            if (at != std::string::npos) j.replace(at, 14, "\"paused\":\"ON\"");
+            setField(j, "paused", "ON");
             if (g_client->publish(stateTopic(), j, true)) {
                 g_pausedSent = true;
                 g_lastSent = j;
+                if (dirty) g_effectsDirty = false;
             }
         }
     }
@@ -1256,6 +1346,10 @@ void setupClient() {
             onBlueprintAnswer(payload);
             return;
         }
+        if (topic == commandTopic("light_effects")) {
+            if (payload == "ON" || payload == "OFF") setEffects(payload == "ON");
+            return;
+        }
         if (topic == g_cfg.discoveryPrefix + "/status" && payload == "online") {
             publishDiscovery();
             g_client->publish(statusTopic(), "online", true);
@@ -1263,6 +1357,7 @@ void setupClient() {
         }
     };
     g_client->subscribe(g_cfg.discoveryPrefix + "/status");
+    g_client->subscribe(commandTopic("light_effects"));
     if (g_cfg.checkUpdates) g_client->subscribe(kBlueprintVersion);
     g_client->configure(o);
 }
@@ -1347,7 +1442,7 @@ void scriptMain() {
         }
         static uint64_t nextRow = 0;
         if (now >= nextRow) {
-            setPauseRow(statusText());
+            updateRows();
             nextRow = now + 2000;
         }
         GameState sent = state;
@@ -1363,6 +1458,7 @@ void scriptMain() {
             g_dbg.keys.clear();
         }
         if (g_client->connected()) {
+            g_effectsDirty = false;  // this state has the switch as it is
             const std::string j = stateJson(sent);
             g_lastJson = j;
             if (j != g_lastSent && now - g_lastPublish >= 100) {
@@ -1387,7 +1483,10 @@ void scriptMain() {
 // in a run, so the row is put in here, before that, and gets the real status once the script runs. No natives here.
 extern "C" __declspec(dllexport) void ViceHookOnLoad() {
     loadOptional();
-    setPauseRow(std::string("ViceHA ") + kVersion + ". Starting...");
+    g_iniPath = besideModule(L"ViceHA.ini");
+    readEffects();
+    setRow(0, "ViceHA", std::string("ViceHA ") + kVersion + " is starting.", statusPicked);
+    effectsRow();
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {

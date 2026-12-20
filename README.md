@@ -37,6 +37,7 @@ Story mode, offline. Runs wherever ViceHook runs (VODKA, larp and its forks, VIc
 | Saving * | on while the game autosaves |
 | Objective * | the objective line at the bottom of the screen |
 | Paused * | on while the pause menu is open (ViceHook 0.10.0 or newer) |
+| Light effects (a switch) | turns every light effect off and on; also in the game's pause menu (Light effects blueprint v3) |
 | On a bike, Siren on, Busted, At a red light, Car alarm, Crouching | only with `experimental=1` (less well known game functions) |
 
 \* Needs a newer ViceHook (0.14.0 for money and the objective, 0.28.1 for RPM and gear; Setup brings 0.28.1). On an older
@@ -46,8 +47,13 @@ The device shows as unavailable while the game isn't running.
 
 ### In the pause menu
 
-With ViceHook 0.28.1 or newer, the game's pause menu has a **ViceHA** row below Settings. Pick it to see whether
-ViceHA is connected to Home Assistant, whether a newer ViceHA or newer blueprints are out, and the debug menu's key.
+With ViceHook 0.28.1 or newer, the game's pause menu has two ViceHA rows below Settings:
+
+- **ViceHA**: whether ViceHA is connected to Home Assistant and, if not, what to check; whether a newer ViceHA or newer
+  blueprints are out; and the debug menu's key. The row itself says "ViceHA: not connected" or "ViceHA: update out"
+  when something needs you.
+- **Light effects: on / off**: pick it to turn every light effect off (your lights go back to how they were) or on
+  again, without leaving the game. It's the same as the Light effects switch in Home Assistant, and ViceHA remembers it.
 
 ## Install
 
@@ -136,6 +142,8 @@ a warm flash for an explosion near you, brighter lights while your car is in the
 flash when you're busted (that one needs `experimental=1`). And **Black screens** * holds the lights still during fades
 to black and character switches. **Pause menu** * fades the lights back to how they were before the game while you're
 in the pause menu, and the effects carry on when you play again. When you quit the game, the lights always go back.
+ViceHA's **Light effects** switch (in the pause menu, or in Home Assistant) turns all of them off and on (blueprint
+version 3).
 
 \* New in ViceHA 0.4.0, off until you tick it. Before the first effect starts, your lights are remembered
 once; when no effect applies any more (or the game closes), they go back to exactly that, light by light (light groups

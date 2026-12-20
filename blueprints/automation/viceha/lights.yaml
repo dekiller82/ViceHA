@@ -9,8 +9,10 @@ blueprint:
     the air, Damaged car, Driving, Indoors, Weather, Time of day. Explosions,
     big jumps and getting busted give a short flash on top. The newer effects
     need ViceHA 0.4.0 or newer and are all off until you tick them.
+    ViceHA's "Light effects" switch (in the game's pause menu, and on the
+    GTA VI device) turns them all off: the lights go back to how they were.
 
-    Blueprint version 2.
+    Blueprint version 3.
   domain: automation
   author: ViceHA
   source_url: https://github.com/dekiller82/ViceHA/blob/main/blueprints/automation/viceha/lights.yaml
@@ -668,6 +670,14 @@ blueprint:
             entity:
               filter:
                 - domain: binary_sensor
+        effects_switch:
+          name: Light effects switch
+          description: ViceHA's on/off switch for every effect, also in the game's pause menu (ViceHA 0.4.0 and newer).
+          default: switch.viceha_light_effects
+          selector:
+            entity:
+              filter:
+                - domain: switch
         black_sensor:
           name: Screen black or switching
           default: binary_sensor.viceha_screen_black
@@ -768,6 +778,10 @@ triggers:
     entity_id: !input paused_sensor
     to: ~
     id: paused
+  - trigger: state
+    entity_id: !input effects_switch
+    to: ~
+    id: switch
 
 variables:
   picked: !input lights
@@ -853,6 +867,9 @@ variables:
   pause_on: !input pause_on
   paused_on: !input paused_on
   paused_sensor: !input paused_sensor
+  effects_switch: !input effects_switch
+  # Off by ViceHA's switch. Missing (an older ViceHA) or unavailable counts as on.
+  switched_off: "{{ is_state(effects_switch, 'off') }}"
 
   running: "{{ states(wanted_sensor) not in ['unavailable', 'unknown'] }}"
   stars: "{{ states(wanted_sensor) | int(0) }}"
@@ -865,7 +882,7 @@ variables:
   # "paused": the pause menu is open, show the lights as they were before the game (and keep that snapshot).
   # "hold": the screen is black, leave the lights as they are.
   effect: >-
-    {% if not running %}none
+    {% if not running or switched_off %}none
     {% elif paused_on and is_state(paused_sensor, 'on') %}paused
     {% elif pause_on and is_state(black_sensor, 'on') %}hold
     {% elif wasted_on and is_state(dead_sensor, 'on') %}wasted
@@ -893,7 +910,7 @@ variables:
        and effect != 'wasted' }}
   # The short flashes, each at most once per trigger, never during a black screen.
   flash: >-
-    {% if effect in ['hold', 'paused'] or not running %}none
+    {% if effect in ['hold', 'paused'] or not running or switched_off %}none
     {% elif trigger.id == 'busted' and busted_on and effect != 'wasted' %}busted
     {% elif trigger.id == 'explosion' and explosion_on and effect != 'wasted' and trigger.from_state is defined
        and trigger.from_state is not none
@@ -919,7 +936,7 @@ conditions:
   - condition: template
     value_template: >-
       {% set id = trigger.id %}
-      {{ id in ['viceha_hello', 'wanted', 'other']
+      {{ id in ['viceha_hello', 'wanted', 'other', 'switch']
          or (id == 'indoors' and indoors_on) or (id == 'cinema' and cinema_on) or (id == 'fire' and fire_on)
          or (id == 'air' and air_on) or (id == 'damage' and damage_on) or (id == 'black' and pause_on)
          or (id in ['jump', 'landed'] and jump_on) or (id == 'explosion' and explosion_on)
@@ -934,7 +951,7 @@ actions:
         continue_on_error: true
         data:
           topic: viceha/blueprints/version
-          payload: '{"blueprint": "lights", "version": 2}'
+          payload: '{"blueprint": "lights", "version": 3}'
       - stop: Told ViceHA this blueprint's version
   - alias: "First effect: remember the lights as they are now"
     if:

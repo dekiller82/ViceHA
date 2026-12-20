@@ -84,7 +84,13 @@ VH_API BOOL gameFieldGet(Entity e, const char* name, double* v) {
 }
 typedef void (*VhPauseRowFn)(int, void*);
 static int g_rows = 0;
-VH_API int pauseRowAdd(const char* label, const char* text, VhPauseRowFn, void*) { printf("[pauserow add %d] %s: %s\n", g_rows + 1, label, text); return ++g_rows; }
+static VhPauseRowFn g_pickFn = nullptr;  // the newest "Light effects" row's: FAKEVH_PICK picks it in the pause menu
+static int g_pickId = 0;
+VH_API int pauseRowAdd(const char* label, const char* text, VhPauseRowFn fn, void*) {
+    printf("[pauserow add %d] %s: %s\n", g_rows + 1, label, text);
+    if (!strncmp(label, "Light effects", 13)) g_pickFn = fn, g_pickId = g_rows + 1;
+    return ++g_rows;
+}
 VH_API BOOL pauseRowRemove(int id) { printf("[pauserow remove %d]\n", id); return TRUE; }
 VH_API int updatesState() { return 1; }
 static void (*g_unload)() = nullptr;
@@ -106,7 +112,9 @@ extern "C" __declspec(dllexport) int runHost(const wchar_t* asi, int frames) {
         if (g_frame == 34) { key(VK_DOWN); key(VK_LEFT); key(VK_LEFT); }  // health 75 -> 65
         if (g_frame == 40) g_draw = fopen("menu_frame.txt", "w");
 #ifdef FAKEVH_NEW
-        if (g_frame == 60 && getenv("FAKEVH_PAUSE")) { const int sec = atoi(getenv("FAKEVH_PAUSE")) > 1 ? atoi(getenv("FAKEVH_PAUSE")) : 3; printf("[host] pause menu open: the script is held %d s\n", sec); Sleep(sec * 1000); printf("[host] pause menu closed\n"); }
+        if (g_frame == 60 && getenv("FAKEVH_PAUSE")) { const int sec = atoi(getenv("FAKEVH_PAUSE")) > 1 ? atoi(getenv("FAKEVH_PAUSE")) : 3; printf("[host] pause menu open: the script is held %d s\n", sec);
+            if (getenv("FAKEVH_PICK") && g_pickFn) { Sleep(1000); printf("[host] picked row %d\n", g_pickId); g_pickFn(g_pickId, nullptr); Sleep(sec * 1000 - 1000); }
+            else Sleep(sec * 1000); printf("[host] pause menu closed\n"); }
 #endif
         SwitchToFiber(g_script);
         if (g_frame == 40) { fclose(g_draw); g_draw = nullptr; }

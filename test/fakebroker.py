@@ -34,8 +34,14 @@ while True:
         if pl and pl not in ("online", "offline"):
             try: json.loads(pl)
             except Exception as e: ok = False; bad += 1; print("BAD JSON", topic, e)
+        # As Home Assistant's switch would: once the game is back from the pause menu with the effects off, turn them on.
+        global sent_on
+        if "/state" in topic and '"light_effects":"OFF","paused":"OFF"' in pl and not globals().get("sent_on"):
+            sent_on = True; tp = b"viceha/light_effects/set"
+            c.send(b"\x30" + bytes([2 + len(tp) + 2]) + bytes([0, len(tp)]) + tp + b"ON"); print("SENT viceha/light_effects/set ON")
+        if "/config" in topic and "light_effects" in topic: print("PUBLISH retain=%d %s %s" % (t & 1, topic, pl[:400])); continue
         if "/config" in topic and n > 3 and "wanted_level" not in topic: continue
-        if n > 60 and "/state" in topic: continue  # long runs: don't print every update
+        if n > 60 and "/state" in topic and "light_effects\":\"OFF" not in pl and "paused\":\"ON" not in pl: continue  # long runs: don't print every update
         print("PUBLISH retain=%d %s %s" % (t & 1, topic, pl[:400]))
     elif k == 12: pings += 1; print("PINGREQ at %d s (publishes so far: %d)" % (time.time() - t0, n)); c.send(b"\xd0\x00")
     elif k == 14: print("DISCONNECT"); break

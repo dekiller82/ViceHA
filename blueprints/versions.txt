@@ -2,7 +2,7 @@
 # GitHub to say in game when a blueprint you use has an update. Raise the number here and in the blueprint's
 # "version" (its first action, and its description) together.
 game_events 2 Your own actions on game events
-lights 2 Light effects
+lights 3 Light effects
 low_health 2 Pulse when health is low
 speed 2 Lights follow your speed
 time_of_day 2 Room follows the in-game time of day
